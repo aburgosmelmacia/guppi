@@ -171,6 +171,14 @@ export function useTerminal(sessionName: string, hostId?: string) {
           return false
         }
       }
+      // Shift+Enter → send \n for multi-line input in pi/codex
+      if (e.type === 'keydown' && e.key === 'Enter' && e.shiftKey) {
+        const currentWs = wsRef.current
+        if (currentWs && currentWs.readyState === WebSocket.OPEN) {
+          currentWs.send(new TextEncoder().encode('\n'))
+        }
+        return false
+      }
       if ((e.metaKey || e.ctrlKey) && e.key === 'c' && e.type === 'keydown') {
         const selection = term.getSelection()
         if (selection) {

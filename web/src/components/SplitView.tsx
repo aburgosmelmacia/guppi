@@ -77,6 +77,16 @@ export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitV
     ws.onclose = () => {
       setTimeout(() => { if (panel.ws === ws) connectSession(panel, name) }, 2000)
     }
+    // Shift+Enter → send \n (newline) for multi-line input
+    panel.term.attachCustomKeyEventHandler((e: KeyboardEvent) => {
+      if (e.type === 'keydown' && e.key === 'Enter' && e.shiftKey) {
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(new TextEncoder().encode('\n'))
+        }
+        return false
+      }
+      return true
+    })
     panel.term.onData(d => { if (ws.readyState === WebSocket.OPEN) ws.send(new TextEncoder().encode(d)) })
     panel.term.onResize(({cols, rows}) => {
       if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({type:'resize', cols, rows}))
