@@ -360,7 +360,7 @@ export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitV
         <button onClick={() => setShowGridPicker(p => !p)} style={{...btnStyle, background: showGridPicker ? '#30363d' : '#21262d'}} title="Grid size">▦ {cols}x{rows}</button>
         <span style={{ fontSize:11, color:'#8b949e' }}>{panelCount} paneles</span>
         <span style={{ flex:1 }} />
-        <button onClick={openPicker} style={{...btnStyle, background:'#1f6feb'}}>+ Panel</button>
+        <button onClick={(e) => { if (e.isTrusted) openPicker() }} style={{...btnStyle, background:'#1f6feb'}}>+ Panel</button>
         <button onClick={onNavigateSplit} style={btnStyle}>{'\u2B20'} Overview</button>
       </div>
 
