@@ -3,7 +3,6 @@ package ws
 import (
 	"encoding/json"
 	"net/http"
-	"os/exec"
 	"strconv"
 
 	"github.com/gorilla/websocket"
@@ -69,15 +68,7 @@ func (h *PTYTerminalHandler) HandleSession(w http.ResponseWriter, r *http.Reques
 	log := logrus.WithField("session", target)
 	log.Info("session ws client connected")
 
-	// Step 1: Fast capture of current pane content (last 200 lines)
-	// This lets the user see something immediately instead of waiting
-	// for the full history to stream through the PTY.
-	captured, _ := exec.Command(h.tmuxPath, "capture-pane", "-t", target, "-p", "-S", "-200").Output()
-	if len(captured) > 0 {
-		conn.WriteMessage(websocket.BinaryMessage, captured)
-	}
-
-	// Step 2: Spawn tmux attach in a PTY for live updates
+	// Spawn tmux attach in a PTY for live updates
 	ptySess, err := tmux.NewPTYSession(h.tmuxPath, target, uint16(cols), uint16(rows))
 	if err != nil {
 		log.WithError(err).Error("failed to start PTY session")

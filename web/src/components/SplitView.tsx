@@ -13,6 +13,7 @@ interface SplitViewProps {
 interface Panel {
   id: number
   sessionName: string | null
+  windowIdx: number | null
   term: Terminal
   fitAddon: FitAddon
   ws: WebSocket | null
@@ -33,17 +34,19 @@ export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitV
   const [cols, setCols] = useState(2)
   const [rows, setRows] = useState(1)
 
-  const connectSession = useCallback((panel: Panel, name: string) => {
+  const connectSession = useCallback((panel: Panel, name: string, windowIdx?: number | null) => {
     if (panel.ws) { panel.ws.onclose = null; panel.ws.close() }
     panel.sessionName = name
+    panel.windowIdx = windowIdx ?? null
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-    const url = `${proto}//${window.location.host}/ws/session?name=${encodeURIComponent(name)}&cols=${panel.term.cols||80}&rows=${panel.term.rows||24}`
+    let url = `${proto}//${window.location.host}/ws/session?name=${encodeURIComponent(name)}&cols=${panel.term.cols||80}&rows=${panel.term.rows||24}`
+    if (windowIdx != null) url += `&window=${windowIdx}`
     const ws = new WebSocket(url)
     ws.binaryType = 'arraybuffer'
     panel.ws = ws
     ws.onopen = () => {
       const h = panel.element.querySelector('.split-name')
-      if (h) h.textContent = name
+      if (h) h.textContent = name + (windowIdx != null ? ':' + windowIdx : '')
       if (panel.emptyEl) panel.emptyEl.style.display = 'none'
     }
     ws.onmessage = e => {
@@ -59,13 +62,26 @@ export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitV
     })
   }, [])
 
-  const createPanel = useCallback((sessionName?: string, assignToId?: number) => {
+  const closePanelHandler = useCallback((id: number) => {
+    const idx = panelsRef.current.findIndex(p => p.id === id)
+    if (idx === -1) return
+    const p = panelsRef.current[idx]
+    if (p.ws) { p.ws.onclose = null; p.ws.close() }
+    // Cleanup resize observer
+    const ro = (p.term as any).__resizeObserver
+    if (ro) ro.disconnect()
+    p.term.dispose()
+    p.element.remove()
+    panelsRef.current = panelsRef.current.filter(x => x.id !== id)
+    setPanelCount(panelsRef.current.length)
+  }, [])
+
+  const createPanel = useCallback((sessionName?: string, assignToId?: number, windowIdx?: number | null) => {
     let panel: Panel | undefined
     if (assignToId) panel = panelsRef.current.find(p => p.id === assignToId)
 
     if (panel) {
-      // Assign session to existing panel
-      if (sessionName) connectSession(panel, sessionName)
+      if (sessionName) connectSession(panel, sessionName, windowIdx)
       return
     }
 
@@ -78,78 +94,112 @@ export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitV
     el.dataset.panel = String(id)
     el.style.cssText = 'border:1px solid #30363d;border-radius:4px;display:flex;flex-direction:column;overflow:hidden;min-height:0;background:#0d1117;position:relative'
 
+    // Header with name and close button
     const header = document.createElement('div')
     header.style.cssText = 'display:flex;align-items:center;justify-content:space-between;padding:2px 8px;background:#161b22;font-size:11px;color:#8b949e;user-select:none;flex-shrink:0'
-    header.innerHTML = `<span><span class="split-name" style="font-weight:600;color:#c9d1d9">${sessionName || '—'}</span></span>
-      <span style="cursor:pointer;padding:0 4px;color:#484f58;font-size:13px" onclick="(function(id){document.querySelector('[data-panel=\\"'+id+'\\"] .split-close-btn')?.click()})(${id})">✕</span>`
+
+    const nameSpan = document.createElement('span')
+    const nameStrong = document.createElement('span')
+    nameStrong.className = 'split-name'
+    nameStrong.style.cssText = 'font-weight:600;color:#c9d1d9'
+    nameStrong.textContent = sessionName || '\u2014'
+    nameSpan.appendChild(nameStrong)
+
+    const closeSpan = document.createElement('span')
+    closeSpan.className = 'split-close-btn'
+    closeSpan.dataset.panelId = String(id)
+    closeSpan.style.cssText = 'cursor:pointer;padding:0 4px;color:#484f58;font-size:13px'
+    closeSpan.textContent = '\u2715'
+
+    header.appendChild(nameSpan)
+    header.appendChild(closeSpan)
     el.appendChild(header)
 
+    // Terminal body
     const body = document.createElement('div')
     body.style.cssText = 'flex:1;min-height:0;padding:2px;position:relative'
     el.appendChild(body)
 
+    // Empty state
     const emptyEl = document.createElement('div')
     emptyEl.style.cssText = 'position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#484f58;font-size:13px;cursor:pointer;z-index:2;flex-direction:column;gap:6px'
-    emptyEl.innerHTML = '⬤ Click para asignar sesión<div style="font-size:10px;color:#30363d">o pulsa ＋ Panel</div>'
+    emptyEl.innerHTML = '\u2B24 Click para asignar sesi\u00f3n<div style="font-size:10px;color:#30363d">o pulsa \uff0b Panel</div>'
     emptyEl.addEventListener('click', () => setPickerPanel(id))
-
     if (!sessionName) body.appendChild(emptyEl)
+
     grid.appendChild(el)
 
+    // Terminal
     const term = new Terminal({ cursorBlink:true, cursorStyle:'bar', fontSize:13,
       fontFamily:"'JetBrains Mono','Fira Code',Menlo,Monaco,monospace", theme: XTERM_THEME,
       scrollback:5000, allowProposedApi:true })
     const fit = new FitAddon()
     term.loadAddon(fit)
     term.open(body)
-    requestAnimationFrame(() => { try { fit.fit() } catch {} })
-    setTimeout(() => { try { fit.fit() } catch {} }, 300)
+    // Fit to container — connect WebSocket only after dimensions are correct
+    const doFit = () => { try { fit.fit(); return true } catch { return false } }
+    const ro = new ResizeObserver(doFit)
+    ro.observe(body)
+    ;(term as any).__resizeObserver = ro
 
-    panel = { id, sessionName: sessionName || null, term, fitAddon: fit, ws: null, element: el, emptyEl }
-    if (sessionName) connectSession(panel, sessionName)
+    panel = { id, sessionName: sessionName || null, windowIdx: windowIdx ?? null, term, fitAddon: fit, ws: null, element: el, emptyEl }
     panelsRef.current = [...panelsRef.current, panel]
     setPanelCount(panelsRef.current.length)
     setPickerPanel(null)
+
+    // Delay connection until terminal has correct dimensions
+    const connectWhenReady = () => {
+      doFit()
+      const cols = term.cols
+      const rows = term.rows
+      // cols/rows should be > 80/24 if fit worked
+      if (cols > 80 && rows > 24 && sessionName) {
+        connectSession(panel, sessionName, windowIdx)
+      } else {
+        setTimeout(connectWhenReady, 50)
+      }
+    }
+    if (sessionName) {
+      // First fit attempt
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          connectWhenReady()
+        })
+      })
+    }
   }, [connectSession])
 
-  const removePanel = useCallback((id: number) => {
-    const idx = panelsRef.current.findIndex(p => p.id === id)
-    if (idx === -1) return
-    const p = panelsRef.current[idx]
-    if (p.ws) { p.ws.onclose = null; p.ws.close() }
-    p.term.dispose()
-    p.element.remove()
-    panelsRef.current = panelsRef.current.filter(x => x.id !== id)
-    setPanelCount(panelsRef.current.length)
-  }, [])
-
-  // Close button handler via refs
+  // Close button delegation
   useEffect(() => {
     const handler = (e: Event) => {
       const target = e.target as HTMLElement
       if (target.classList.contains('split-close-btn')) {
         const id = parseInt(target.dataset.panelId || '0')
-        if (id) removePanel(id)
+        if (id) closePanelHandler(id)
       }
     }
     document.addEventListener('click', handler)
     return () => document.removeEventListener('click', handler)
-  }, [removePanel])
+  }, [closePanelHandler])
 
-  // Get local sessions only (no host prefix)
-  const localSessions = sessions.filter(s => !s.host)
+  const pickerSessions = sessions
 
-  // Init
+  // Init panels
+  const initialized = useRef(false)
   useEffect(() => {
+    if (initialized.current) return
     const grid = gridRef.current
     if (!grid) return
     grid.style.gridTemplateColumns = '1fr 1fr'
     grid.style.gridTemplateRows = '1fr'
-    const names = localSessions.slice(0, 2).map(s => s.name)
-    if (names.length >= 2) { createPanel(names[0]); createPanel(names[1]) }
-    else if (names.length === 1) { createPanel(names[0]); createPanel() }
-    else { createPanel(); createPanel() }
-  }, [])
+    const names = pickerSessions.slice(0, 2).map(s => s.name)
+    if (names.length >= 2) { createPanel(names[0]); createPanel(names[1]); initialized.current = true }
+    else if (names.length === 1) { createPanel(names[0]); createPanel(); initialized.current = true }
+    if (names.length === 0) {
+      const t = setTimeout(() => { if (!initialized.current) { createPanel(); createPanel(); initialized.current = true } }, 1000)
+      return () => clearTimeout(t)
+    }
+  }, [pickerSessions, createPanel])
 
   // Close picker on outside click
   useEffect(() => {
@@ -171,28 +221,32 @@ export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitV
     setRows(r => { const n = r + 1; if (gridRef.current) gridRef.current.style.gridTemplateRows = `repeat(${n}, 1fr)`; return n })
   }
 
-  const openPicker = () => {
-    // Find first empty panel, or null (will show floating picker)
+  const openPicker = (forPanelId?: number | React.MouseEvent) => {
+    const targetId = typeof forPanelId === 'number' ? forPanelId : undefined
+    if (targetId !== undefined) { setPickerPanel(targetId); return }
     const empty = panelsRef.current.find(p => !p.sessionName)
-    setPickerPanel(empty?.id ?? null)
+    if (empty) { setPickerPanel(empty.id); return }
+    createPanel()
+    requestAnimationFrame(() => {
+      const newEmpty = panelsRef.current.find(p => !p.sessionName)
+      if (newEmpty) setPickerPanel(newEmpty.id)
+    })
   }
 
   return (
     <div className="flex-1 flex flex-col overflow-hidden" style={{ position: 'relative' }}>
       <div style={{ display:'flex', alignItems:'center', gap:8, padding:'4px 12px', background:'#161b22', borderBottom:'1px solid #30363d', flexShrink:0 }}>
         <span style={{ fontSize:14, fontWeight:600, color:'#8b949e' }}>split view</span>
-        <button onClick={addColumn} style={btnStyle}>＋ Col</button>
-        <button onClick={addRow} style={btnStyle}>＋ Row</button>
+        <button onClick={addColumn} style={btnStyle}>+ Col</button>
+        <button onClick={addRow} style={btnStyle}>+ Row</button>
         <span style={{ fontSize:11, color:'#8b949e' }}>{panelCount} paneles</span>
         <span style={{ flex:1 }} />
-        <button onClick={openPicker} style={{...btnStyle, background:'#1f6feb'}}>＋ Panel</button>
-        <button onClick={onNavigateSplit} style={btnStyle}>⬥ Overview</button>
+        <button onClick={openPicker} style={{...btnStyle, background:'#1f6feb'}}>+ Panel</button>
+        <button onClick={onNavigateSplit} style={btnStyle}>{'\u2B20'} Overview</button>
       </div>
 
-      {/* Grid */}
       <div ref={gridRef} style={{ flex:1, display:'grid', gap:4, padding:4, minHeight:0 }} />
 
-      {/* Session picker dropdown */}
       {pickerPanel !== null && (
         <div id="split-picker" style={{
           position: 'absolute', top: 42, right: 12, background: '#161b22',
@@ -201,26 +255,33 @@ export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitV
           boxShadow: '0 8px 24px rgba(0,0,0,0.4)'
         }}>
           <div style={{ color:'#8b949e', marginBottom:6, fontSize:11, textTransform:'uppercase', letterSpacing:0.5 }}>
-            Seleccionar sesión
+            Seleccionar sesi&oacute;n
           </div>
-          {localSessions.length === 0 ? (
-            <div style={{ color:'#484f58', fontSize:12, padding:8 }}>No hay sesiones tmux locales</div>
-          ) : localSessions.map(s => {
+          {pickerSessions.length === 0 ? (
+            <div style={{ color:'#484f58', fontSize:12, padding:8 }}>No hay sesiones disponibles</div>
+          ) : pickerSessions.map(s => {
             const name = s.name
-            const used = panelsRef.current.some(p => p.sessionName === name && p.id !== pickerPanel)
+            const wins = s.windows || []
             return (
-              <button key={name}
-                onClick={() => { createPanel(name, pickerPanel); setPickerPanel(null) }}
-                disabled={used}
-                style={{
-                  display:'block', width:'100%', textAlign:'left', padding:'6px 8px',
-                  background:'none', border:'none', color: used ? '#484f58' : '#c9d1d9',
-                  cursor: used ? 'default' : 'pointer', borderRadius:3, fontSize:12
-                }}
-                onMouseEnter={e => { if (!used) (e.target as HTMLElement).style.background = '#21262d' }}
-                onMouseLeave={e => { (e.target as HTMLElement).style.background = 'none' }}>
-                ⬤ {name}{s.windows ? ` (${s.windows.length} ventanas)` : ''}{used ? ' — en uso' : ''}
-              </button>
+              <div key={name}>
+                <button onClick={() => { createPanel(name, pickerPanel); setPickerPanel(null) }} style={pickerBtnStyle}>
+                  {'\u2B24'} {name} ({wins.length} ventanas) &mdash; sesi&oacute;n completa
+                </button>
+                {wins.map(w => {
+                  const label = name + ':' + w.index
+                  const used = panelsRef.current.some(p => p.sessionName === name && p.windowIdx === w.index && p.id !== pickerPanel)
+                  return (
+                    <button key={label}
+                      onClick={() => { createPanel(name, pickerPanel, w.index); setPickerPanel(null) }}
+                      disabled={used}
+                      style={{ ...pickerBtnStyle, paddingLeft: 24, fontSize: 11, color: used ? '#484f58' : '#8b949e', cursor: used ? 'default' : 'pointer' }}
+                      onMouseEnter={e => { if (!used) (e.target as HTMLElement).style.background = '#21262d' }}
+                      onMouseLeave={e => { (e.target as HTMLElement).style.background = 'none' }}>
+                      {'\u2514'} {label}{w.name ? ' (' + w.name + ')' : ''}{used ? ' \u2014 en uso' : ''}
+                    </button>
+                  )
+                })}
+              </div>
             )
           })}
         </div>
@@ -232,4 +293,10 @@ export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitV
 const btnStyle: React.CSSProperties = {
   background: '#21262d', border: '1px solid #30363d', color: '#c9d1d9',
   padding: '4px 10px', borderRadius: 4, cursor: 'pointer', fontSize: 12,
+}
+
+const pickerBtnStyle: React.CSSProperties = {
+  display: 'block', width: '100%', textAlign: 'left', padding: '6px 8px',
+  background: 'none', border: 'none', color: '#c9d1d9', cursor: 'pointer',
+  borderRadius: 3, fontSize: 12,
 }
