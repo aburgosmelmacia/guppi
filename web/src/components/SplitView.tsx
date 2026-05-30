@@ -91,6 +91,13 @@ export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitV
     }
     panel.term.element?.addEventListener('keydown', onKeyDown, true)
     ;(panel.term as any).__shiftEnterHandler = onKeyDown
+    // Auto-copy to clipboard on selection
+    panel.term.onSelectionChange(() => {
+      const sel = panel.term.getSelection()
+      if (sel) {
+        navigator.clipboard?.writeText(sel).catch(() => {})
+      }
+    })
     panel.term.onData(d => { if (ws.readyState === WebSocket.OPEN) ws.send(new TextEncoder().encode(d)) })
     panel.term.onResize(({cols, rows}) => {
       if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({type:'resize', cols, rows}))
