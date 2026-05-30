@@ -4,6 +4,27 @@ import { FitAddon } from '@xterm/addon-fit'
 import { type Session } from '../hooks/useSessions'
 import '@xterm/xterm/css/xterm.css'
 
+interface PanelLayout {
+  sessionName: string | null
+  windowIdx: number | null
+}
+
+const STORAGE_KEY = 'guppi:split-layout'
+
+function saveLayout(panels: PanelLayout[]): void {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(panels))
+  } catch {}
+}
+
+function loadLayout(): PanelLayout[] | null {
+  try {
+    const data = localStorage.getItem(STORAGE_KEY)
+    if (!data) return null
+    return JSON.parse(data) as PanelLayout[]
+  } catch { return null }
+}
+
 interface SplitViewProps {
   sessions: Session[]
   onSessionSelect: (session: Session) => void
@@ -62,6 +83,14 @@ export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitV
     })
   }, [])
 
+  const persistLayout = useCallback(() => {
+    const layout: PanelLayout[] = panelsRef.current.map(p => ({
+      sessionName: p.sessionName,
+      windowIdx: p.windowIdx,
+    }))
+    saveLayout(layout)
+  }, [])
+
   const closePanelHandler = useCallback((id: number) => {
     const idx = panelsRef.current.findIndex(p => p.id === id)
     if (idx === -1) return
@@ -74,14 +103,15 @@ export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitV
     p.element.remove()
     panelsRef.current = panelsRef.current.filter(x => x.id !== id)
     setPanelCount(panelsRef.current.length)
-  }, [])
+    persistLayout()
+  }, [persistLayout])
 
   const createPanel = useCallback((sessionName?: string, assignToId?: number, windowIdx?: number | null) => {
     let panel: Panel | undefined
     if (assignToId) panel = panelsRef.current.find(p => p.id === assignToId)
 
     if (panel) {
-      if (sessionName) connectSession(panel, sessionName, windowIdx)
+      if (sessionName) { connectSession(panel, sessionName, windowIdx); persistLayout() }
       return
     }
 
@@ -146,6 +176,7 @@ export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitV
     panelsRef.current = [...panelsRef.current, panel]
     setPanelCount(panelsRef.current.length)
     setPickerPanel(null)
+    persistLayout()
 
     // Delay connection until terminal has correct dimensions
     const connectWhenReady = () => {
@@ -167,7 +198,7 @@ export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitV
         })
       })
     }
-  }, [connectSession])
+  }, [connectSession, persistLayout])
 
   // Close button delegation
   useEffect(() => {
@@ -184,7 +215,7 @@ export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitV
 
   const pickerSessions = sessions
 
-  // Init panels
+  // Init panels from saved layout, or default to first 2 sessions
   const initialized = useRef(false)
   useEffect(() => {
     if (initialized.current) return
@@ -192,6 +223,14 @@ export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitV
     if (!grid) return
     grid.style.gridTemplateColumns = '1fr 1fr'
     grid.style.gridTemplateRows = '1fr'
+
+    const saved = loadLayout()
+    if (saved && saved.length > 0) {
+      saved.forEach(p => createPanel(p.sessionName || undefined, undefined, p.windowIdx ?? undefined))
+      initialized.current = true
+      return
+    }
+
     const names = pickerSessions.slice(0, 2).map(s => s.name)
     if (names.length >= 2) { createPanel(names[0]); createPanel(names[1]); initialized.current = true }
     else if (names.length === 1) { createPanel(names[0]); createPanel(); initialized.current = true }
