@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
-import { sessionKey, type Session } from '../hooks/useSessions'
+import { type Session } from '../hooks/useSessions'
 import '@xterm/xterm/css/xterm.css'
 
 interface SplitViewProps {
@@ -136,13 +136,16 @@ export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitV
     return () => document.removeEventListener('click', handler)
   }, [removePanel])
 
+  // Get local sessions only (no host prefix)
+  const localSessions = sessions.filter(s => !s.host)
+
   // Init
   useEffect(() => {
     const grid = gridRef.current
     if (!grid) return
     grid.style.gridTemplateColumns = '1fr 1fr'
     grid.style.gridTemplateRows = '1fr'
-    const names = sessions.slice(0, 2).map(s => sessionKey(s))
+    const names = localSessions.slice(0, 2).map(s => s.name)
     if (names.length >= 2) { createPanel(names[0]); createPanel(names[1]) }
     else if (names.length === 1) { createPanel(names[0]); createPanel() }
     else { createPanel(); createPanel() }
@@ -200,10 +203,10 @@ export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitV
           <div style={{ color:'#8b949e', marginBottom:6, fontSize:11, textTransform:'uppercase', letterSpacing:0.5 }}>
             Seleccionar sesión
           </div>
-          {sessions.length === 0 ? (
-            <div style={{ color:'#484f58', fontSize:12, padding:8 }}>No hay sesiones</div>
-          ) : sessions.map(s => {
-            const name = sessionKey(s)
+          {localSessions.length === 0 ? (
+            <div style={{ color:'#484f58', fontSize:12, padding:8 }}>No hay sesiones tmux locales</div>
+          ) : localSessions.map(s => {
+            const name = s.name
             const used = panelsRef.current.some(p => p.sessionName === name && p.id !== pickerPanel)
             return (
               <button key={name}
@@ -216,7 +219,7 @@ export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitV
                 }}
                 onMouseEnter={e => { if (!used) (e.target as HTMLElement).style.background = '#21262d' }}
                 onMouseLeave={e => { (e.target as HTMLElement).style.background = 'none' }}>
-                ⬤ {name} {used ? '(en uso)' : ''}
+                ⬤ {name}{s.windows ? ` (${s.windows.length} ventanas)` : ''}{used ? ' — en uso' : ''}
               </button>
             )
           })}

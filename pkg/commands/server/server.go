@@ -202,8 +202,10 @@ func Execute(ctx context.Context, c *cli.Command) error {
 	}
 
 	// Initialize TLS
+	host := os.Getenv("GUPPI_HOST")
 	opts := &server.Options{
 		Port:            int(c.Int("port")),
+		Host:            host,
 		SocketPath:      c.String("socket"),
 		Client:          client,
 		StateMgr:        stateMgr,

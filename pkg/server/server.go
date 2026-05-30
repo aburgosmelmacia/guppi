@@ -42,6 +42,7 @@ import (
 
 type Options struct {
 	Port            int
+	Host            string
 	SocketPath      string
 	Client          *tmux.Client
 	StateMgr        *state.Manager
@@ -740,7 +741,7 @@ func Run(ctx context.Context, opts *Options) error {
 	serverErr := make(chan error, 2)
 
 	// Start TCP listener for browser connections
-	tcpAddr := fmt.Sprintf(":%d", opts.Port)
+	tcpAddr := fmt.Sprintf("%s:%d", opts.Host, opts.Port)
 	tcpListener, err := net.Listen("tcp", tcpAddr)
 	if err != nil {
 		return fmt.Errorf("tcp listen: %w", err)
