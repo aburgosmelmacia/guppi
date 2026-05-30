@@ -54,7 +54,7 @@ func (s *Sender) Run(ctx context.Context) {
 			if !ok {
 				return
 			}
-			if evt.Status != toolevents.StatusWaiting && evt.Status != toolevents.StatusError {
+			if evt.Status != toolevents.StatusWaiting && evt.Status != toolevents.StatusError && evt.Status != toolevents.StatusCompleted {
 				continue
 			}
 			s.sendAll(evt)
@@ -74,6 +74,8 @@ func (s *Sender) sendAll(evt *toolevents.Event) {
 		title = fmt.Sprintf("%s needs input", evt.Tool)
 	case toolevents.StatusError:
 		title = fmt.Sprintf("%s error", evt.Tool)
+	case toolevents.StatusCompleted:
+		title = fmt.Sprintf("%s completed", evt.Tool)
 	}
 
 	body := fmt.Sprintf("%s in session \"%s\"", evt.Status, evt.Session)
