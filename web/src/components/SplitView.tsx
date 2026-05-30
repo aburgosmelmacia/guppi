@@ -225,8 +225,13 @@ export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitV
     grid.style.gridTemplateRows = '1fr'
 
     const saved = loadLayout()
-    if (saved && saved.length > 0) {
-      saved.forEach(p => createPanel(p.sessionName || undefined, undefined, p.windowIdx ?? undefined))
+    if (saved) {
+      // Restore saved layout even if empty (user closed all panels)
+      if (saved.length === 0) {
+        createPanel() // show one empty panel
+      } else {
+        saved.forEach(p => createPanel(p.sessionName || undefined, undefined, p.windowIdx ?? undefined))
+      }
       initialized.current = true
       return
     }
