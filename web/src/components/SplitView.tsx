@@ -154,6 +154,10 @@ export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitV
     header.style.cssText = 'display:flex;align-items:center;justify-content:space-between;padding:2px 8px;background:#161b22;font-size:11px;color:#8b949e;user-select:none;flex-shrink:0'
 
     const nameSpan = document.createElement('span')
+    const idBadge = document.createElement('span')
+    idBadge.style.cssText = 'font-size:9px;color:#484f58;margin-right:6px'
+    idBadge.textContent = '#' + id
+    nameSpan.appendChild(idBadge)
     const nameStrong = document.createElement('span')
     nameStrong.className = 'split-name'
     nameStrong.style.cssText = 'font-weight:600;color:#c9d1d9'
