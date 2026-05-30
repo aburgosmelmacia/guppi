@@ -57,7 +57,11 @@ export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitV
   const [rows, setRows] = useState(1)
 
   const connectSession = useCallback((panel: Panel, name: string, windowIdx?: number | null) => {
-    if (panel.ws) { panel.ws.onclose = null; panel.ws.close() }
+    console.log('[split] connectSession', {panelId: panel.id, sessionName: name, windowIdx})
+    if (panel.ws) {
+      console.log('[split] closing existing WS for panel', panel.id)
+      panel.ws.onclose = null; panel.ws.close()
+    }
     panel.sessionName = name
     panel.windowIdx = windowIdx ?? null
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
@@ -132,8 +136,12 @@ export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitV
   }, [persistLayout])
 
   const createPanel = useCallback((sessionName?: string, assignToId?: number, windowIdx?: number | null) => {
+    console.log('[split] createPanel', {sessionName, assignToId, windowIdx}, new Error().stack?.split('\n').slice(2,6).join(' | '))
     let panel: Panel | undefined
-    if (assignToId) panel = panelsRef.current.find(p => p.id === assignToId)
+    if (assignToId) {
+      panel = panelsRef.current.find(p => p.id === assignToId)
+      console.log('[split] found panel by assignToId:', panel?.id, 'current panels:', panelsRef.current.map(p => ({id: p.id, sn: p.sessionName})))
+    }
 
     if (panel) {
       if (sessionName) { connectSession(panel, sessionName, windowIdx); persistLayout() }
