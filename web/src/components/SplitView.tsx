@@ -52,6 +52,7 @@ export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitV
   const nextIdRef = useRef(1)
   const [panelCount, setPanelCount] = useState(0)
   const [pickerPanel, setPickerPanel] = useState<number | null>(null)
+  const [showGridPicker, setShowGridPicker] = useState(false)
   const [cols, setCols] = useState(2)
   const [rows, setRows] = useState(1)
 
@@ -282,11 +283,30 @@ export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitV
     return () => document.removeEventListener('click', handler)
   }, [pickerPanel])
 
+  // Close grid picker on outside click
+  useEffect(() => {
+    if (!showGridPicker) return
+    const handler = (e: MouseEvent) => {
+      const picker = document.querySelector('[data-grid-picker]') as HTMLElement
+      if (picker && !picker.contains(e.target as Node) && !(e.target as HTMLElement).closest('button[title*="Grid"]')) {
+        setShowGridPicker(false)
+      }
+    }
+    setTimeout(() => document.addEventListener('click', handler), 0)
+    return () => document.removeEventListener('click', handler)
+  }, [showGridPicker])
+
   const addColumn = () => {
-    setCols(c => { const n = c + 1; if (gridRef.current) gridRef.current.style.gridTemplateColumns = `repeat(${n}, 1fr)`; return n })
+    setCols(c => { const n = Math.min(c + 1, 6); if (gridRef.current) gridRef.current.style.gridTemplateColumns = `repeat(${n}, 1fr)`; return n })
+  }
+  const removeColumn = () => {
+    setCols(c => { const n = Math.max(c - 1, 1); if (gridRef.current) gridRef.current.style.gridTemplateColumns = `repeat(${n}, 1fr)`; return n })
   }
   const addRow = () => {
-    setRows(r => { const n = r + 1; if (gridRef.current) gridRef.current.style.gridTemplateRows = `repeat(${n}, 1fr)`; return n })
+    setRows(r => { const n = Math.min(r + 1, 6); if (gridRef.current) gridRef.current.style.gridTemplateRows = `repeat(${n}, 1fr)`; return n })
+  }
+  const removeRow = () => {
+    setRows(r => { const n = Math.max(r - 1, 1); if (gridRef.current) gridRef.current.style.gridTemplateRows = `repeat(${n}, 1fr)`; return n })
   }
 
   const openPicker = (forPanelId?: number | React.MouseEvent) => {
@@ -305,8 +325,7 @@ export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitV
     <div className="flex-1 flex flex-col overflow-hidden" style={{ position: 'relative' }}>
       <div style={{ display:'flex', alignItems:'center', gap:8, padding:'4px 12px', background:'#161b22', borderBottom:'1px solid #30363d', flexShrink:0 }}>
         <span style={{ fontSize:14, fontWeight:600, color:'#8b949e' }}>split view</span>
-        <button onClick={addColumn} style={btnStyle}>+ Col</button>
-        <button onClick={addRow} style={btnStyle}>+ Row</button>
+        <button onClick={() => setShowGridPicker(p => !p)} style={{...btnStyle, background: showGridPicker ? '#30363d' : '#21262d'}} title="Grid size">▦ {cols}x{rows}</button>
         <span style={{ fontSize:11, color:'#8b949e' }}>{panelCount} paneles</span>
         <span style={{ flex:1 }} />
         <button onClick={openPicker} style={{...btnStyle, background:'#1f6feb'}}>+ Panel</button>
@@ -352,6 +371,67 @@ export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitV
               </div>
             )
           })}
+        </div>
+      )}
+
+      {showGridPicker && (
+        <div data-grid-picker style={{
+          position: 'absolute', top: 42, left: 80, background: '#161b22',
+          border: '1px solid #30363d', borderRadius: 6, padding: 12, zIndex: 100,
+          boxShadow: '0 8px 24px rgba(0,0,0,0.4)'
+        }}>
+          <div style={{ color:'#8b949e', marginBottom:8, fontSize:11, textTransform:'uppercase', letterSpacing:0.5 }}>
+            Tama&ntilde;o del grid
+          </div>
+          <div style={{ display:'flex', gap:12, alignItems:'center' }}>
+            <div>
+              <div style={{ fontSize:11, color:'#8b949e', marginBottom:4 }}>Columnas</div>
+              <div style={{ display:'flex', gap:4 }}>
+                {[1,2,3,4,5,6].map(n => (
+                  <button key={n}
+                    onClick={() => {
+                      setCols(n)
+                      if (gridRef.current) gridRef.current.style.gridTemplateColumns = `repeat(${n}, 1fr)`
+                    }}
+                    style={{
+                      width:28, height:28, borderRadius:4, cursor:'pointer', fontSize:12,
+                      background: cols === n ? '#1f6feb' : '#21262d',
+                      border: cols === n ? '1px solid #1f6feb' : '1px solid #30363d',
+                      color: cols === n ? '#fff' : '#c9d1d9'
+                    }}>{n}</button>
+                ))}
+              </div>
+            </div>
+            <div>
+              <div style={{ fontSize:11, color:'#8b949e', marginBottom:4 }}>Filas</div>
+              <div style={{ display:'flex', gap:4 }}>
+                {[1,2,3,4,5,6].map(n => (
+                  <button key={n}
+                    onClick={() => {
+                      setRows(n)
+                      if (gridRef.current) gridRef.current.style.gridTemplateRows = `repeat(${n}, 1fr)`
+                    }}
+                    style={{
+                      width:28, height:28, borderRadius:4, cursor:'pointer', fontSize:12,
+                      background: rows === n ? '#1f6feb' : '#21262d',
+                      border: rows === n ? '1px solid #1f6feb' : '1px solid #30363d',
+                      color: rows === n ? '#fff' : '#c9d1d9'
+                    }}>{n}</button>
+                ))}
+              </div>
+            </div>
+          </div>
+          <div style={{ marginTop:8, display:'flex', justifyContent:'center' }}>
+            <div style={{
+              display:'grid', gap:2, padding:4, background:'#0d1117', borderRadius:4,
+              gridTemplateColumns: `repeat(${cols}, 16px)`,
+              gridTemplateRows: `repeat(${rows}, 16px)`
+            }}>
+              {Array.from({length: cols * rows}).map((_, i) => (
+                <div key={i} style={{ background:'#30363d', borderRadius:2, width:16, height:16 }} />
+              ))}
+            </div>
+          </div>
         </div>
       )}
     </div>
