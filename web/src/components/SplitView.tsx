@@ -84,7 +84,8 @@ export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitV
         e.preventDefault()
         e.stopPropagation()
         if (ws.readyState === WebSocket.OPEN) {
-          ws.send(new TextEncoder().encode('\n'))
+          // Send CSI u sequence for Shift+Enter (like native terminal)
+          ws.send(new TextEncoder().encode('\x1b[13;2u'))
         }
       }
     }

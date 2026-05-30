@@ -171,11 +171,11 @@ export function useTerminal(sessionName: string, hostId?: string) {
           return false
         }
       }
-      // Shift+Enter → send \n for multi-line input in pi/codex
+      // Shift+Enter → send CSI u escape sequence for multi-line input
       if (e.type === 'keydown' && e.key === 'Enter' && e.shiftKey) {
         const currentWs = wsRef.current
         if (currentWs && currentWs.readyState === WebSocket.OPEN) {
-          currentWs.send(new TextEncoder().encode('\n'))
+          currentWs.send(new TextEncoder().encode('\x1b[13;2u'))
         }
         return false
       }
