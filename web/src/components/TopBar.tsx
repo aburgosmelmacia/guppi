@@ -11,6 +11,7 @@ interface TopBarProps {
   onOverview: () => void
   onSettings: () => void
   onNewSession?: () => void
+  onSplit?: () => void
   events: ToolEvent[]
   connected: boolean | null
   onJumpToSession: (session: string, windowIndex?: number, pane?: string) => void
@@ -30,6 +31,7 @@ export function TopBar({
   onOverview,
   onSettings,
   onNewSession,
+  onSplit,
   events,
   connected,
   onJumpToSession,
@@ -83,6 +85,17 @@ export function TopBar({
               <line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" />
             </svg>
           </button>
+          {onSplit && (
+            <button
+              onClick={() => onSplit()}
+              title="Split view"
+              className="p-1.5 rounded hover:bg-accent text-foreground transition-colors"
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="3" y="3" width="18" height="18" rx="2" /><line x1="12" y1="3" x2="12" y2="21" /><line x1="3" y1="12" x2="21" y2="12" />
+              </svg>
+            </button>
+          )}
           <button
             onClick={onToggleCollapse}
             title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
