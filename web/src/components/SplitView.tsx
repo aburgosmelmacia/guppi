@@ -314,6 +314,19 @@ export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitV
     if (targetId !== undefined) { setPickerPanel(targetId); return }
     const empty = panelsRef.current.find(p => !p.sessionName)
     if (empty) { setPickerPanel(empty.id); return }
+    // Expand grid before adding panel
+    const grid = gridRef.current
+    if (grid && panelsRef.current.length >= cols * rows) {
+      if (cols < 6) {
+        const n = cols + 1
+        setCols(n)
+        grid.style.gridTemplateColumns = `repeat(${n}, 1fr)`
+      } else {
+        const n = Math.min(rows + 1, 6)
+        setRows(n)
+        grid.style.gridTemplateRows = `repeat(${n}, 1fr)`
+      }
+    }
     createPanel()
     requestAnimationFrame(() => {
       const newEmpty = panelsRef.current.find(p => !p.sessionName)
