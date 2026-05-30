@@ -324,6 +324,13 @@ export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitV
   const openPicker = (forPanelId?: number | React.MouseEvent) => {
     const targetId = typeof forPanelId === 'number' ? forPanelId : undefined
     if (targetId !== undefined) { setPickerPanel(targetId); return }
+    // Don't open picker if no sessions are loaded or init not done
+    if (!initialized.current || pickerSessions.length === 0) return
+    // Guard against double invocation (React StrictMode, extensions)
+    if (document.querySelector('[data-split-picker-open]')) return
+    document.body.setAttribute('data-split-picker-open', '1')
+    setTimeout(() => document.body.removeAttribute('data-split-picker-open'), 500)
+
     const empty = panelsRef.current.find(p => !p.sessionName)
     if (empty) { setPickerPanel(empty.id); return }
     // Expand grid before adding panel
