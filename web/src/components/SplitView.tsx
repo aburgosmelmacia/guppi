@@ -55,6 +55,8 @@ export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitV
   const [showGridPicker, setShowGridPicker] = useState(false)
   const [cols, setCols] = useState(2)
   const [rows, setRows] = useState(1)
+  const sessionsRef = useRef(sessions)
+  sessionsRef.current = sessions
 
   const connectSession = useCallback((panel: Panel, name: string, windowIdx?: number | null) => {
     console.log('[split] connectSession', {panelId: panel.id, sessionName: name, windowIdx})
@@ -252,10 +254,11 @@ export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitV
 
   const pickerSessions = sessions
 
-  // Init panels from saved layout, or default to first 2 sessions
-  const initialized = useRef(false)
+  // Init panels: runs exactly once per component mount
+  const initDone = useRef(false)
   useEffect(() => {
-    if (initialized.current) return
+    if (initDone.current) return
+    initDone.current = true
     const grid = gridRef.current
     if (!grid) return
     grid.style.gridTemplateColumns = '1fr 1fr'
@@ -263,24 +266,25 @@ export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitV
 
     const saved = loadLayout()
     if (saved) {
-      // Restore saved layout even if empty (user closed all panels)
       if (saved.length === 0) {
-        createPanel() // show one empty panel
+        createPanel()
       } else {
         saved.forEach(p => createPanel(p.sessionName || undefined, undefined, p.windowIdx ?? undefined))
       }
-      initialized.current = true
       return
     }
-
-    const names = pickerSessions.slice(0, 2).map(s => s.name)
-    if (names.length >= 2) { createPanel(names[0]); createPanel(names[1]); initialized.current = true }
-    else if (names.length === 1) { createPanel(names[0]); createPanel(); initialized.current = true }
-    if (names.length === 0) {
-      const t = setTimeout(() => { if (!initialized.current) { createPanel(); createPanel(); initialized.current = true } }, 1000)
-      return () => clearTimeout(t)
-    }
-  }, [pickerSessions, createPanel])
+    // No saved layout — use sessions when available
+    const waitSessions = setInterval(() => {
+      const s = sessionsRef.current
+      if (s.length > 0) {
+        clearInterval(waitSessions)
+        const names = s.slice(0, 2).map(x => x.name)
+        if (names.length >= 2) { createPanel(names[0]); createPanel(names[1]) }
+        else if (names.length === 1) { createPanel(names[0]); createPanel() }
+        else { createPanel(); createPanel() }
+      }
+    }, 200)
+  }, [])  // empty deps — only runs once on mount
 
   // Close picker on outside click
   useEffect(() => {
@@ -321,15 +325,21 @@ export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitV
     setRows(r => { const n = Math.max(r - 1, 1); if (gridRef.current) gridRef.current.style.gridTemplateRows = `repeat(${n}, 1fr)`; return n })
   }
 
+  // Track last real user interaction — extensions dispatch trusted-looking
+  // events via element.click() but cannot fake real pointerdown events.
+  const lastPointerDown = useRef(0)
+  useEffect(() => {
+    const handler = () => { lastPointerDown.current = Date.now() }
+    document.addEventListener('pointerdown', handler, true)
+    return () => document.removeEventListener('pointerdown', handler, true)
+  }, [])
+
   const openPicker = (forPanelId?: number | React.MouseEvent) => {
+    // Only allow if a real pointer interaction happened in the last 300ms
+    if (Date.now() - lastPointerDown.current > 300) return
     const targetId = typeof forPanelId === 'number' ? forPanelId : undefined
     if (targetId !== undefined) { setPickerPanel(targetId); return }
-    // Don't open picker if no sessions are loaded or init not done
-    if (!initialized.current || pickerSessions.length === 0) return
-    // Guard against double invocation (React StrictMode, extensions)
-    if (document.querySelector('[data-split-picker-open]')) return
-    document.body.setAttribute('data-split-picker-open', '1')
-    setTimeout(() => document.body.removeAttribute('data-split-picker-open'), 500)
+    if (!initDone.current || pickerSessions.length === 0) return
 
     const empty = panelsRef.current.find(p => !p.sessionName)
     if (empty) { setPickerPanel(empty.id); return }
