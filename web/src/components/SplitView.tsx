@@ -78,15 +78,18 @@ export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitV
       setTimeout(() => { if (panel.ws === ws) connectSession(panel, name) }, 2000)
     }
     // Shift+Enter → send \n (newline) for multi-line input
-    panel.term.attachCustomKeyEventHandler((e: KeyboardEvent) => {
-      if (e.type === 'keydown' && e.key === 'Enter' && e.shiftKey) {
+    // We listen directly on xterm's hidden textarea to intercept before xterm
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Enter' && e.shiftKey) {
+        e.preventDefault()
+        e.stopPropagation()
         if (ws.readyState === WebSocket.OPEN) {
           ws.send(new TextEncoder().encode('\n'))
         }
-        return false
       }
-      return true
-    })
+    }
+    panel.term.element?.addEventListener('keydown', onKeyDown, true)
+    ;(panel.term as any).__shiftEnterHandler = onKeyDown
     panel.term.onData(d => { if (ws.readyState === WebSocket.OPEN) ws.send(new TextEncoder().encode(d)) })
     panel.term.onResize(({cols, rows}) => {
       if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({type:'resize', cols, rows}))
@@ -109,6 +112,9 @@ export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitV
     // Cleanup resize observer
     const ro = (p.term as any).__resizeObserver
     if (ro) ro.disconnect()
+    // Cleanup shift+enter handler
+    const sh = (p.term as any).__shiftEnterHandler
+    if (sh) p.term.element?.removeEventListener('keydown', sh, true)
     p.term.dispose()
     p.element.remove()
     panelsRef.current = panelsRef.current.filter(x => x.id !== id)
