@@ -3,7 +3,9 @@ package ws
 import (
 	"encoding/json"
 	"net/http"
+	"os/exec"
 	"strconv"
+	"time"
 
 	"github.com/gorilla/websocket"
 	"github.com/sirupsen/logrus"
@@ -68,6 +70,13 @@ func (h *PTYTerminalHandler) HandleSession(w http.ResponseWriter, r *http.Reques
 	log := logrus.WithField("session", target)
 	log.Info("session ws client connected")
 
+	// Fast capture: send current pane content immediately so the user sees
+	// something instantly instead of waiting for the full history replay.
+	captured, _ := exec.Command(h.tmuxPath, "capture-pane", "-t", target, "-p", "-S", "-5000").Output()
+	if len(captured) > 0 {
+		conn.WriteMessage(websocket.BinaryMessage, captured)
+	}
+
 	// Spawn tmux attach in a PTY for live updates
 	ptySess, err := tmux.NewPTYSession(h.tmuxPath, target, uint16(cols), uint16(rows))
 	if err != nil {
@@ -76,6 +85,16 @@ func (h *PTYTerminalHandler) HandleSession(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	defer ptySess.Close()
+
+	// Discard the initial history re-draw from attach-session.
+	// After 1.5s the PTY will have finished replaying history and will
+	// start sending live output, which we forward normally.
+	settleTimer := time.NewTimer(1500 * time.Millisecond)
+	settled := make(chan struct{})
+	go func() {
+		<-settleTimer.C
+		close(settled)
+	}()
 
 	// Read goroutine: PTY → WebSocket (binary messages)
 	done := make(chan struct{})
@@ -87,9 +106,15 @@ func (h *PTYTerminalHandler) HandleSession(w http.ResponseWriter, r *http.Reques
 			if err != nil {
 				return
 			}
-			// Track activity
+			// Track activity (even during settle period)
 			if h.activityTracker != nil {
 				h.activityTracker.Record(sessionName, n)
+			}
+			// Skip forwarding during settle period
+			select {
+			case <-settled:
+			default:
+				continue
 			}
 			if err := conn.WriteMessage(websocket.BinaryMessage, buf[:n]); err != nil {
 				return
