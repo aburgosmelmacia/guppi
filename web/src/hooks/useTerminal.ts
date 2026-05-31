@@ -264,12 +264,18 @@ export function useTerminal(sessionName: string, hostId?: string) {
       setTermConnected(true)
     }
 
+    // After the initial history dump settles, scroll to bottom.
+    // This prevents the long "scroll from old to new" animation.
+    let initialScrollDone = false
+    const scrollToBottom = () => { if (!initialScrollDone) { initialScrollDone = true; term.scrollToBottom() } }
+    const scrollTimer = setTimeout(scrollToBottom, 500)
     ws.onmessage = (evt) => {
       if (evt.data instanceof ArrayBuffer) {
         term.write(new Uint8Array(evt.data))
       } else {
         term.write(evt.data)
       }
+      if (!initialScrollDone) { clearTimeout(scrollTimer); setTimeout(scrollToBottom, 200) }
     }
 
     ws.onclose = () => {
