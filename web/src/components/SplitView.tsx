@@ -196,6 +196,42 @@ export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitV
     emptyEl.addEventListener('click', () => setPickerPanel(id))
     if (!sessionName) body.appendChild(emptyEl)
 
+    // Drag & drop overlay
+    const dropOverlay = document.createElement('div')
+    dropOverlay.style.cssText = 'position:absolute;inset:0;background:rgba(31,111,235,0.15);border:2px dashed #1f6feb;border-radius:4px;display:none;align-items:center;justify-content:center;z-index:10;font-size:14px;color:#58a6ff;font-weight:600;pointer-events:none'
+    dropOverlay.textContent = 'Soltar archivo para subir'
+    body.appendChild(dropOverlay)
+
+    // Prevent browser default drag behavior
+    el.addEventListener('dragenter', (e) => { e.preventDefault(); e.stopPropagation() })
+    el.addEventListener('dragover', (e) => { e.preventDefault(); e.stopPropagation(); dropOverlay.style.display = 'flex' })
+    el.addEventListener('dragleave', (e) => { e.preventDefault(); e.stopPropagation(); dropOverlay.style.display = 'none' })
+    el.addEventListener('drop', async (e) => {
+      e.preventDefault(); e.stopPropagation(); dropOverlay.style.display = 'none'
+      const file = e.dataTransfer?.files?.[0]
+      if (!file) return
+      const form = new FormData()
+      form.append('file', file)
+      try {
+        dropOverlay.textContent = 'Subiendo...'
+        dropOverlay.style.display = 'flex'
+        const res = await fetch('/api/upload', { method: 'POST', body: form })
+        const data = await res.json()
+        dropOverlay.style.display = 'none'
+        if (data.path) {
+          // Find the panel's current WebSocket to inject the path
+          const p = panelsRef.current.find(x => x.id === id)
+          const ws = p?.ws
+          if (ws && ws.readyState === WebSocket.OPEN) {
+            const text = (file.type.startsWith('image/') ? data.path : '"' + data.path + '"') + ' '
+            ws.send(new TextEncoder().encode(text))
+          }
+        }
+      } catch {
+        dropOverlay.style.display = 'none'
+      }
+    })
+
     grid.appendChild(el)
 
     // Terminal

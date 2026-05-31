@@ -9,10 +9,12 @@ import (
 	"io"
 	"io/fs"
 	"log"
-	"strings"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -632,6 +634,36 @@ func Run(ctx context.Context, opts *Options) error {
 				}
 				w.Header().Set("Content-Type", "application/json")
 				json.NewEncoder(w).Encode(&prefs)
+			})
+
+			// File upload — accepts multipart form, saves to /tmp/guppi-uploads/
+			r.Post("/upload", func(w http.ResponseWriter, r *http.Request) {
+				if err := r.ParseMultipartForm(50 << 20); err != nil {
+					http.Error(w, "upload too large", http.StatusRequestEntityTooLarge)
+					return
+				}
+				file, header, err := r.FormFile("file")
+				if err != nil {
+					http.Error(w, "no file", http.StatusBadRequest)
+					return
+				}
+				defer file.Close()
+
+				uploadDir := "/tmp/guppi-uploads"
+				os.MkdirAll(uploadDir, 0755)
+				dstPath := filepath.Join(uploadDir, header.Filename)
+				dst, err := os.Create(dstPath)
+				if err != nil {
+					http.Error(w, "save failed", http.StatusInternalServerError)
+					return
+				}
+				defer dst.Close()
+				io.Copy(dst, file)
+
+				json.NewEncoder(w).Encode(map[string]string{
+					"path": dstPath,
+					"name": header.Filename,
+				})
 			})
 
 			// Pairing code generation (for the hub to generate codes)
