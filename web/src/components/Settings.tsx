@@ -265,28 +265,10 @@ export function Settings({ pushState, onPushSubscribe, onPushUnsubscribe, onLogo
 
         <div className="flex flex-col gap-4">
           {/* ── Appearance ── */}
-          <Section id="appearance" title="Appearance" description="Theme, colors, fonts, and display formatting">
-            <div className="grid grid-cols-2 gap-2">
-              {Object.values(themePresets).map(theme => (
-                <button
-                  key={theme.name}
-                  onClick={() => handleThemeChange(theme.name)}
-                  className={cn(
-                    'p-3 rounded-lg border text-left transition-colors',
-                    prefs.theme === theme.name
-                      ? 'border-primary bg-primary/10 text-primary'
-                      : 'border-border bg-background text-foreground hover:border-primary/40',
-                  )}
-                >
-                  <div className="flex items-center gap-2 mb-1.5">
-                    <div className="w-4 h-4 rounded-full border border-border" style={{ background: theme.xterm.background }} />
-                    <div className="w-4 h-4 rounded-full border border-border" style={{ background: theme.xterm.foreground }} />
-                    <div className="w-4 h-4 rounded-full border border-border" style={{ background: theme.xterm.blue }} />
-                    <div className="w-4 h-4 rounded-full border border-border" style={{ background: theme.xterm.green }} />
-                  </div>
-                  <div className="text-sm font-semibold">{theme.label}</div>
-                </button>
-              ))}
+          <Section id="appearance" title="Appearance" description="Theme is toggled from the sun/moon button in the top bar">
+            <div className="py-2 text-sm text-muted-foreground">
+              Current theme: <strong className="text-foreground">{prefs.theme === 'light' ? 'Light' : 'Dark'}</strong>
+              <span className="ml-2">Use the sun/moon icon in the top bar to switch.</span>
             </div>
 
             <Divider />
