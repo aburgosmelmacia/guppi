@@ -339,6 +339,23 @@ export function Sidebar({
           >
             {hiddenSet.has(contextMenu.session) ? 'Unhide' : 'Hide'}
           </div>
+          <div className="border-t border-border my-1" />
+          <div
+            onClick={async () => {
+              const name = contextMenu.session
+              setContextMenu(null)
+              if (confirm(`Kill tmux session "${name}"?`)) {
+                await fetch('/api/session/kill', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ session: name }),
+                })
+              }
+            }}
+            className="px-3 py-1.5 text-sm text-destructive cursor-pointer hover:bg-destructive/10"
+          >
+            Kill
+          </div>
         </div>
       )}
     </aside>

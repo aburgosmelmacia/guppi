@@ -181,16 +181,8 @@ export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitV
     closeSpan.textContent = '\u2715'
     closeSpan.title = 'Close panel'
 
-    const killSpan = document.createElement('span')
-    killSpan.className = 'split-kill-btn'
-    killSpan.dataset.panelId = String(id)
-    killSpan.style.cssText = 'cursor:pointer;padding:0 4px;color:#484f58;font-size:13px'
-    killSpan.textContent = '\u2620'
-    killSpan.title = 'Kill tmux session'
-
     const rightBtns = document.createElement('span')
     rightBtns.style.cssText = 'display:flex;align-items:center;gap:4px'
-    rightBtns.appendChild(killSpan)
     rightBtns.appendChild(closeSpan)
 
     header.appendChild(nameSpan)
@@ -270,17 +262,6 @@ export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitV
       if (target.classList.contains('split-close-btn')) {
         const id = parseInt(target.dataset.panelId || '0')
         if (id) closePanelHandler(id)
-      }
-      if (target.classList.contains('split-kill-btn')) {
-        const id = parseInt(target.dataset.panelId || '0')
-        const p = panelsRef.current.find(x => x.id === id)
-        if (p?.sessionName && confirm(`Kill tmux session "${p.sessionName}"?`)) {
-          fetch('/api/session/kill', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ session: p.sessionName })
-          }).then(() => closePanelHandler(id)).catch(() => {})
-        }
       }
     }
     document.addEventListener('click', handler)
