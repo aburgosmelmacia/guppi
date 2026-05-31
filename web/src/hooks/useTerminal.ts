@@ -10,6 +10,20 @@ import '@xterm/xterm/css/xterm.css'
 // Monotonically increasing ID to track which connection is "current"
 let nextConnId = 0
 
+// Upload a file via guppi's upload API and insert the path into the terminal
+async function uploadFile(file: File, ws: WebSocket | null): Promise<void> {
+  const form = new FormData()
+  form.append('file', file)
+  try {
+    const res = await fetch('/api/upload', { method: 'POST', body: form })
+    const data = await res.json()
+    if (data.path && ws && ws.readyState === WebSocket.OPEN) {
+      const text = (file.type.startsWith('image/') ? data.path : '"' + data.path + '"') + ' '
+      ws.send(new TextEncoder().encode(text))
+    }
+  } catch {}
+}
+
 // Pending clipboard text to write on the next user interaction.
 // Clipboard API requires user activation; OSC 52 and selection events arrive
 // asynchronously, so we stash the text and flush it on the next mousedown/keydown.
@@ -304,6 +318,24 @@ export function useTerminal(sessionName: string, hostId?: string) {
         ws.send(JSON.stringify({ type: 'resize', cols, rows }))
       }
     })
+
+    // Drag & drop file upload
+    containerRef.current = container
+    const dropHandler = (e: DragEvent) => {
+      if (!container.contains(e.target as Node)) return
+      e.preventDefault()
+      const file = e.dataTransfer?.files?.[0]
+      if (!file) return
+      const form = new FormData()
+      form.append('file', file)
+      uploadFile(file, ws)
+    }
+    const dragOverHandler = (e: DragEvent) => {
+      if (container.contains(e.target as Node)) e.preventDefault()
+    }
+    document.addEventListener('dragover', dragOverHandler, true)
+    document.addEventListener('drop', dropHandler, true)
+    ;(term as any).__dragHandlers = { dragOverHandler, dropHandler }
   }, [sessionName, hostId, cleanupWs, prefs.theme, prefs.terminal.font_size, prefs.terminal.font_family, prefs.terminal.scrollback])
 
   const disconnect = useCallback(() => {
@@ -315,6 +347,12 @@ export function useTerminal(sessionName: string, hostId?: string) {
     }
     cleanupWs()
     if (termRef.current) {
+      // Cleanup drag handlers
+      const handlers = (termRef.current as any).__dragHandlers
+      if (handlers) {
+        document.removeEventListener('dragover', handlers.dragOverHandler, true)
+        document.removeEventListener('drop', handlers.dropHandler, true)
+      }
       termRef.current.dispose()
       termRef.current = null
     }
