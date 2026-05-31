@@ -210,13 +210,48 @@ export function Terminal({ sessionName, hostId, fullscreen, onToggleFullscreen }
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [fullscreen, onToggleFullscreen])
 
+  // Drag & drop file upload
+  const [dropActive, setDropActive] = useState(false)
+  const dragCounter = useRef(0)
+  const handleDragEnter = (e: React.DragEvent) => { e.preventDefault(); dragCounter.current++; setDropActive(true) }
+  const handleDragOver = (e: React.DragEvent) => { e.preventDefault() }
+  const handleDragLeave = () => { if (--dragCounter.current <= 0) { dragCounter.current = 0; setDropActive(false) } }
+  const handleDrop = async (e: React.DragEvent) => {
+    e.preventDefault(); dragCounter.current = 0; setDropActive(false)
+    const file = e.dataTransfer?.files?.[0]
+    if (!file) return
+    const form = new FormData()
+    form.append('file', file)
+    try {
+      const res = await fetch('/api/upload', { method: 'POST', body: form })
+      const data = await res.json()
+      if (data.path) {
+        const ta = containerRef.current?.querySelector('textarea.xterm-helper-textarea') as HTMLTextAreaElement | null
+        if (ta) {
+          ta.value = (file.type.startsWith('image/') ? data.path : '"' + data.path + '"') + ' '
+          ta.dispatchEvent(new Event('input', { bubbles: true }))
+        }
+      }
+    } catch {}
+  }
+
   return (
     <div className="flex-1 p-1 overflow-hidden relative group">
       <div
         className="h-full w-full border border-border rounded bg-card relative"
         style={{ boxShadow: 'inset 0 0 20px rgba(102, 179, 255, 0.08)' }}
+        onDragEnter={handleDragEnter}
+        onDragOver={handleDragOver}
+        onDragLeave={handleDragLeave}
+        onDrop={handleDrop}
       >
         <div ref={containerRef} className="absolute inset-0.5 overflow-hidden rounded-sm" />
+        {dropActive && (
+          <div className="absolute inset-0 z-30 flex items-center justify-center pointer-events-none"
+            style={{ background: 'rgba(31,111,235,0.15)', border: '2px dashed #1f6feb', borderRadius: 4 }}>
+            <span style={{ color: '#58a6ff', fontSize: 14, fontWeight: 600 }}>Soltar archivo para subir</span>
+          </div>
+        )}
         {/* Fullscreen toggle */}
         {onToggleFullscreen && (
           <button

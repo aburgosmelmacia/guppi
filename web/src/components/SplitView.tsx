@@ -345,10 +345,11 @@ export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitV
     return () => document.removeEventListener('pointerdown', handler, true)
   }, [])
 
-  // Global drag & drop — works across all panels
+  // Global drag & drop — works across all panels (capture phase)
   const activeDropPanel = useRef<number | null>(null)
   useEffect(() => {
     const onDragOver = (e: DragEvent) => {
+      console.log('[drag] dragover', e.target)
       const panel = (e.target as HTMLElement)?.closest?.('[data-drop-panel]') as HTMLElement | null
       if (panel) {
         e.preventDefault()
@@ -398,13 +399,13 @@ export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitV
         if (overlay) overlay.style.display = 'none'
       }
     }
-    document.addEventListener('dragover', onDragOver, false)
-    document.addEventListener('dragleave', onDragLeave, false)
-    document.addEventListener('drop', onDrop, false)
+    document.addEventListener('dragover', onDragOver, true)  // capture
+    document.addEventListener('dragleave', onDragLeave, true)  // capture
+    document.addEventListener('drop', onDrop, true)  // capture
     return () => {
-      document.removeEventListener('dragover', onDragOver, false)
-      document.removeEventListener('dragleave', onDragLeave, false)
-      document.removeEventListener('drop', onDrop, false)
+      document.removeEventListener('dragover', onDragOver, true)
+      document.removeEventListener('dragleave', onDragLeave, true)
+      document.removeEventListener('drop', onDrop, true)
     }
   }, [])
 
