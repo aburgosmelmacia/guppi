@@ -29,10 +29,14 @@ func NewPTYTerminalHandler(tmuxPath string, activityTracker *activity.Tracker) *
 	}
 }
 
-// trimHistoryLimit temporarily sets history-limit to a small value to
-// minimize the scrollback re-draw from attach-session.
+// trimHistoryLimit temporarily sets history-limit to a small value and
+// clears existing scrollback to minimize the re-draw from attach-session.
 func (h *PTYTerminalHandler) trimHistoryLimit(target string) {
-	exec.Command(h.tmuxPath, "set-option", "-t", target, "history-limit", "50").Run()
+	// Set to 0 and clear all scrollback before attaching
+	exec.Command(h.tmuxPath, "set-option", "-t", target, "history-limit", "0").Run()
+	exec.Command(h.tmuxPath, "clear-history", "-t", target).Run()
+	// Small delay to let tmux process
+	time.Sleep(50 * time.Millisecond)
 }
 
 // resizeMsg is the JSON control message for resize events
