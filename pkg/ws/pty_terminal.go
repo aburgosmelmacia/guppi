@@ -29,14 +29,20 @@ func NewPTYTerminalHandler(tmuxPath string, activityTracker *activity.Tracker) *
 	}
 }
 
-// trimHistoryLimit temporarily sets history-limit to a small value and
-// clears existing scrollback to minimize the re-draw from attach-session.
-func (h *PTYTerminalHandler) trimHistoryLimit(target string) {
-	// Set to 0 and clear all scrollback before attaching
+// trimHistory clears the scrollback for the target pane and temporarily
+// sets history-limit to 0 so the attach-session only sends the visible screen.
+func (h *PTYTerminalHandler) trimHistory(target string) string {
+	orig, _ := exec.Command(h.tmuxPath, "show-option", "-gv", "-t", target, "history-limit").Output()
 	exec.Command(h.tmuxPath, "set-option", "-t", target, "history-limit", "0").Run()
 	exec.Command(h.tmuxPath, "clear-history", "-t", target).Run()
-	// Small delay to let tmux process
-	time.Sleep(50 * time.Millisecond)
+	return strings.TrimSpace(string(orig))
+}
+
+// restoreHistoryLimit restores the original history-limit for the target.
+func (h *PTYTerminalHandler) restoreHistoryLimit(target, limit string) {
+	if limit != "" && limit != "0" {
+		exec.Command(h.tmuxPath, "set-option", "-t", target, "history-limit", limit).Run()
+	}
 }
 
 // resizeMsg is the JSON control message for resize events
@@ -81,12 +87,10 @@ func (h *PTYTerminalHandler) HandleSession(w http.ResponseWriter, r *http.Reques
 	log := logrus.WithField("session", target)
 	log.Info("session ws client connected")
 
-	// Limit scrollback before attaching so tmux doesn't re-send thousands
-	// of old lines. Save the original limit, reduce it, attach, then restore.
-	origLimit, _ := exec.Command(h.tmuxPath, "show-option", "-gv", "-t", target, "history-limit").Output()
-	h.trimHistoryLimit(target)
+	// Step 1: Trim history so tmux doesn't re-send thousands of old lines.
+	origLimit := h.trimHistory(target)
 
-	// Spawn tmux attach in a PTY
+	// Step 2: Spawn tmux attach in a PTY
 	ptySess, err := tmux.NewPTYSession(h.tmuxPath, target, uint16(cols), uint16(rows))
 	if err != nil {
 		log.WithError(err).Error("failed to start PTY session")
@@ -95,14 +99,20 @@ func (h *PTYTerminalHandler) HandleSession(w http.ResponseWriter, r *http.Reques
 	}
 	defer ptySess.Close()
 
-	// Restore original history limit after attach settles (2s)
-	if len(origLimit) > 0 {
-		lim := strings.TrimSpace(string(origLimit))
-		go func() {
-			time.Sleep(2 * time.Second)
-			exec.Command(h.tmuxPath, "set-option", "-t", target, "history-limit", lim).Run()
-		}()
-	}
+	// Step 3: Restore history limit after the initial screen draw settles
+	go func() {
+		time.Sleep(2 * time.Second)
+		h.restoreHistoryLimit(target, origLimit)
+	}()
+
+	// Step 4: Discard the first 1.5s of PTY output (the initial screen re-draw
+	// from attach). Only forward output after the settle period.
+	settleTimer := time.NewTimer(1500 * time.Millisecond)
+	settled := make(chan struct{})
+	go func() {
+		<-settleTimer.C
+		close(settled)
+	}()
 
 	// Read goroutine: PTY → WebSocket (binary messages)
 	done := make(chan struct{})
@@ -116,6 +126,12 @@ func (h *PTYTerminalHandler) HandleSession(w http.ResponseWriter, r *http.Reques
 			}
 			if h.activityTracker != nil {
 				h.activityTracker.Record(sessionName, n)
+			}
+			// During settle period, read but don't forward
+			select {
+			case <-settled:
+			default:
+				continue
 			}
 			if err := conn.WriteMessage(websocket.BinaryMessage, buf[:n]); err != nil {
 				return
