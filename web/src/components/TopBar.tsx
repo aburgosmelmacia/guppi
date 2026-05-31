@@ -70,6 +70,7 @@ export function TopBar({
       {/* Left: Logo + alerts */}
       <div className="flex items-center gap-4 flex-1 overflow-hidden">
         <div className="flex items-center gap-2 cursor-pointer shrink-0" onClick={onOverview}>
+          <img src="/icon-192.png" alt="MelmacIA" width="22" height="22" className="rounded-sm" style={{ filter: 'invert(1)' }} />
           <span className="font-mono text-sm font-bold text-[#7dd3fc]">Melmacia Dev</span>
         </div>
 
