@@ -372,14 +372,14 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
       const displayName = session ? session.name : parseSessionKey(selectedSession).name
       const activeWindow = session?.windows?.find(w => w.active)
       if (activeWindow) {
-        document.title = `${displayName}:${activeWindow.index}:${activeWindow.name} — guppi`
+        document.title = `${displayName}:${activeWindow.index}:${activeWindow.name} — Melmacia Dev`
       } else {
-        document.title = `${displayName} — guppi`
+        document.title = `${displayName} — Melmacia Dev`
       }
     } else if (currentView === 'settings') {
-      document.title = 'settings — guppi'
+      document.title = 'settings — Melmacia Dev'
     } else {
-      document.title = 'guppi'
+      document.title = 'Melmacia Development'
     }
   }, [currentView, selectedSession, sessions])
 
