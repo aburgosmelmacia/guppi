@@ -340,6 +340,24 @@ func Run(ctx context.Context, opts *Options) error {
 				w.WriteHeader(http.StatusNoContent)
 			})
 
+			r.Post("/session/kill", func(w http.ResponseWriter, r *http.Request) {
+				var req struct {
+					Session string `json:"session"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Session == "" {
+					http.Error(w, "session is required", http.StatusBadRequest)
+					return
+				}
+				if err := opts.Client.KillSession(req.Session); err != nil {
+					http.Error(w, err.Error(), http.StatusInternalServerError)
+					return
+				}
+				if fresh, err := opts.Client.ListSessions(); err == nil {
+					opts.StateMgr.UpdateSessions(fresh)
+				}
+				w.WriteHeader(http.StatusNoContent)
+			})
+
 			r.Post("/session/select-window", func(w http.ResponseWriter, r *http.Request) {
 				var req struct {
 					Session string `json:"session"`
