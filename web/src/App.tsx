@@ -71,7 +71,7 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
   const [terminalFullscreen, setTerminalFullscreen] = useState(false)
   const [helpOpen, setHelpOpen] = useState(false)
   const pendingSessionRef = useRef<string | null>(null)
-  const { prefs } = usePreferences()
+  const { prefs, updatePrefs } = usePreferences()
 
   // Auto-lock: idle detection + optional background accelerator
   const lastActivityRef = useRef<number>(Date.now())
@@ -422,6 +422,11 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
           onSettings={navigateToSettings}
           onNewSession={openNewSessionModal}
           onSplit={() => navigateTo(null, 'split')}
+          onThemeToggle={() => {
+            const next = prefs.theme === 'light' ? 'dark' : 'light'
+            applyTheme(next, prefs.custom_theme)
+            updatePrefs({ theme: next })
+          }}
           events={allToolEvents}
           connected={connected}
           onJumpToSession={jumpToSession}
