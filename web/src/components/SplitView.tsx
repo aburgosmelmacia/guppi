@@ -198,39 +198,14 @@ export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitV
 
     // Drag & drop overlay
     const dropOverlay = document.createElement('div')
+    dropOverlay.className = 'guppi-drop-overlay'
+    dropOverlay.dataset.panelId = String(id)
     dropOverlay.style.cssText = 'position:absolute;inset:0;background:rgba(31,111,235,0.15);border:2px dashed #1f6feb;border-radius:4px;display:none;align-items:center;justify-content:center;z-index:10;font-size:14px;color:#58a6ff;font-weight:600;pointer-events:none'
     dropOverlay.textContent = 'Soltar archivo para subir'
     body.appendChild(dropOverlay)
 
-    // Prevent browser default drag behavior
-    el.addEventListener('dragenter', (e) => { e.preventDefault(); e.stopPropagation() })
-    el.addEventListener('dragover', (e) => { e.preventDefault(); e.stopPropagation(); dropOverlay.style.display = 'flex' })
-    el.addEventListener('dragleave', (e) => { e.preventDefault(); e.stopPropagation(); dropOverlay.style.display = 'none' })
-    el.addEventListener('drop', async (e) => {
-      e.preventDefault(); e.stopPropagation(); dropOverlay.style.display = 'none'
-      const file = e.dataTransfer?.files?.[0]
-      if (!file) return
-      const form = new FormData()
-      form.append('file', file)
-      try {
-        dropOverlay.textContent = 'Subiendo...'
-        dropOverlay.style.display = 'flex'
-        const res = await fetch('/api/upload', { method: 'POST', body: form })
-        const data = await res.json()
-        dropOverlay.style.display = 'none'
-        if (data.path) {
-          // Find the panel's current WebSocket to inject the path
-          const p = panelsRef.current.find(x => x.id === id)
-          const ws = p?.ws
-          if (ws && ws.readyState === WebSocket.OPEN) {
-            const text = (file.type.startsWith('image/') ? data.path : '"' + data.path + '"') + ' '
-            ws.send(new TextEncoder().encode(text))
-          }
-        }
-      } catch {
-        dropOverlay.style.display = 'none'
-      }
-    })
+    // Mark this panel as a drop zone
+    el.dataset.dropPanel = String(id)
 
     grid.appendChild(el)
 
@@ -368,6 +343,69 @@ export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitV
     const handler = () => { lastPointerDown.current = Date.now() }
     document.addEventListener('pointerdown', handler, true)
     return () => document.removeEventListener('pointerdown', handler, true)
+  }, [])
+
+  // Global drag & drop — works across all panels
+  const activeDropPanel = useRef<number | null>(null)
+  useEffect(() => {
+    const onDragOver = (e: DragEvent) => {
+      const panel = (e.target as HTMLElement)?.closest?.('[data-drop-panel]') as HTMLElement | null
+      if (panel) {
+        e.preventDefault()
+        const id = panel.dataset.dropPanel
+        if (id) {
+          activeDropPanel.current = parseInt(id)
+          const overlay = panel.querySelector('.guppi-drop-overlay') as HTMLElement
+          if (overlay) overlay.style.display = 'flex'
+        }
+      }
+    }
+    const onDragLeave = (e: DragEvent) => {
+      const panel = (e.target as HTMLElement)?.closest?.('[data-drop-panel]') as HTMLElement | null
+      if (panel) {
+        const overlay = panel.querySelector('.guppi-drop-overlay') as HTMLElement
+        if (overlay) overlay.style.display = 'none'
+      }
+      activeDropPanel.current = null
+    }
+    const onDrop = async (e: DragEvent) => {
+      const panel = (e.target as HTMLElement)?.closest?.('[data-drop-panel]') as HTMLElement | null
+      if (!panel) return
+      e.preventDefault()
+      const overlay = panel.querySelector('.guppi-drop-overlay') as HTMLElement
+      if (overlay) overlay.style.display = 'none'
+
+      const file = e.dataTransfer?.files?.[0]
+      if (!file) return
+
+      const form = new FormData()
+      form.append('file', file)
+      try {
+        if (overlay) { overlay.textContent = 'Subiendo...'; overlay.style.display = 'flex' }
+        const res = await fetch('/api/upload', { method: 'POST', body: form })
+        const data = await res.json()
+        if (overlay) overlay.style.display = 'none'
+        if (data.path) {
+          const id = parseInt(panel.dataset.dropPanel || '0')
+          const p = panelsRef.current.find(x => x.id === id)
+          const ws = p?.ws
+          if (ws && ws.readyState === WebSocket.OPEN) {
+            const text = (file.type.startsWith('image/') ? data.path : '"' + data.path + '"') + ' '
+            ws.send(new TextEncoder().encode(text))
+          }
+        }
+      } catch {
+        if (overlay) overlay.style.display = 'none'
+      }
+    }
+    document.addEventListener('dragover', onDragOver, false)
+    document.addEventListener('dragleave', onDragLeave, false)
+    document.addEventListener('drop', onDrop, false)
+    return () => {
+      document.removeEventListener('dragover', onDragOver, false)
+      document.removeEventListener('dragleave', onDragLeave, false)
+      document.removeEventListener('drop', onDrop, false)
+    }
   }, [])
 
   const openPicker = (forPanelId?: number | React.MouseEvent) => {
