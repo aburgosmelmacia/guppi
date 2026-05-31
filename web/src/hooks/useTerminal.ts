@@ -1,4 +1,4 @@
-import { useRef, useCallback, useState } from 'react'
+import { useRef, useCallback, useState, useEffect } from 'react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { WebLinksAddon } from '@xterm/addon-web-links'
@@ -378,6 +378,15 @@ export function useTerminal(sessionName: string, hostId?: string) {
   const focus = useCallback(() => {
     termRef.current?.focus()
   }, [])
+
+  // Update terminal theme when preferences change (e.g. dark/light toggle)
+  useEffect(() => {
+    if (termRef.current) {
+      const newTheme = getXtermTheme(prefs.theme)
+      termRef.current.options.theme = newTheme
+      termRef.current.refresh(0, termRef.current.rows - 1)
+    }
+  }, [prefs.theme])
 
   return { termRef, connect, disconnect, fit, focus, termConnected }
 }

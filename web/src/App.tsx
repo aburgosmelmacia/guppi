@@ -416,6 +416,7 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
       {(!terminalFullscreen || !prefs.fullscreen_hide_alerts) && (
         <TopBar
           currentView={currentView}
+          currentTheme={prefs.theme}
           sidebarCollapsed={sidebarCollapsed}
           onToggleCollapse={() => setSidebarCollapsed(c => !c)}
           onOverview={() => navigateTo(null)}
