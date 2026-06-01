@@ -239,18 +239,41 @@ export function useTerminal(sessionName: string, hostId?: string) {
     container.addEventListener('keydown', onShiftEnter, true)
     ;(term as any).__shiftEnterHandler = onShiftEnter
 
-    // Multi-line paste: intercept paste at document level (capture phase)
-    // to beat xterm.js's internal handler. Replace newlines with CSI u.
+    // Multi-line paste + image paste: intercept paste at document level
     const onDocPaste = (e: ClipboardEvent) => {
       if (!container.contains(e.target as Node)) return
-      const text = e.clipboardData?.getData('text/plain')
-      if (!text) return
+      const ws = wsRef.current
+      if (!ws || ws.readyState !== WebSocket.OPEN) return
       e.preventDefault()
       e.stopImmediatePropagation()
-      const ws = wsRef.current
-      if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(new TextEncoder().encode(text.replace(/\r?\n/g, '\x1b[13;2u')))
+
+      // Check for images in clipboard first
+      const items = e.clipboardData?.items
+      if (items) {
+        for (let i = 0; i < items.length; i++) {
+          const item = items[i]
+          if (item.type.startsWith('image/')) {
+            const file = item.getAsFile()
+            if (file) {
+              const form = new FormData()
+              form.append('file', file)
+              fetch('/api/upload', { method: 'POST', body: form })
+                .then(r => r.json())
+                .then(data => {
+                  if (data.path && ws.readyState === WebSocket.OPEN) {
+                    ws.send(new TextEncoder().encode(data.path + ' '))
+                  }
+                }).catch(() => {})
+              return  // Don't also paste as text
+            }
+          }
+        }
       }
+
+      // Paste as text (with newline replacement for multi-line)
+      const text = e.clipboardData?.getData('text/plain')
+      if (!text) return
+      ws.send(new TextEncoder().encode(text.replace(/\r?\n/g, '\x1b[13;2u')))
     }
     document.addEventListener('paste', onDocPaste, true)
     ;(term as any).__docPasteHandler = onDocPaste
