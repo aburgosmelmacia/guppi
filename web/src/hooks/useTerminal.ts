@@ -185,14 +185,9 @@ export function useTerminal(sessionName: string, hostId?: string) {
           return false
         }
       }
-      // Shift+Enter → send CSI u escape sequence for multi-line input
-      if (e.type === 'keydown' && e.key === 'Enter' && e.shiftKey) {
-        const currentWs = wsRef.current
-        if (currentWs && currentWs.readyState === WebSocket.OPEN) {
-          currentWs.send(new TextEncoder().encode('\x1b[13;2u'))
-        }
-        return false
-      }
+      // Shift+Enter → send CSI u escape sequence for multi-line input.
+      // Using native DOM listener because attachCustomKeyEventHandler
+      // may not fire before xterm.js processes Shift+Enter internally.
       if ((e.metaKey || e.ctrlKey) && e.key === 'c' && e.type === 'keydown') {
         const selection = term.getSelection()
         if (selection) {
@@ -225,10 +220,40 @@ export function useTerminal(sessionName: string, hostId?: string) {
     container.addEventListener('mousedown', flushPendingClipboard, true)
     container.addEventListener('keydown', flushPendingClipboard, true)
 
-    // Suppress browser's native context menu so right-click passes through to tmux
+        // Suppress browser's native context menu so right-click passes through to tmux
     container.addEventListener('contextmenu', (e) => {
       e.preventDefault()
     })
+
+    // Shift+Enter → send CSI u escape sequence for multi-line input.
+    // Uses native DOM listener on the container to intercept before xterm.js.
+    const onShiftEnter = (e: KeyboardEvent) => {
+      if (e.key !== 'Enter' || !e.shiftKey) return
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      const ws = wsRef.current
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(new TextEncoder().encode('\x1b[13;2u'))
+      }
+    }
+    container.addEventListener('keydown', onShiftEnter, true)
+    ;(term as any).__shiftEnterHandler = onShiftEnter
+
+    // Multi-line paste: intercept paste at document level (capture phase)
+    // to beat xterm.js's internal handler. Replace newlines with CSI u.
+    const onDocPaste = (e: ClipboardEvent) => {
+      if (!container.contains(e.target as Node)) return
+      const text = e.clipboardData?.getData('text/plain')
+      if (!text) return
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      const ws = wsRef.current
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(new TextEncoder().encode(text.replace(/\r?\n/g, '\x1b[13;2u')))
+      }
+    }
+    document.addEventListener('paste', onDocPaste, true)
+    ;(term as any).__docPasteHandler = onDocPaste
 
     // Fit terminal to container — retry a few times to handle layout settling
     const doFit = () => {
@@ -310,11 +335,13 @@ export function useTerminal(sessionName: string, hostId?: string) {
       console.error(`Terminal WS error: session ${sessionName}`, err)
     }
 
-    // Forward keystrokes as binary messages
+    // Forward keystrokes as binary messages.
+    // Replace newlines with CSI u Shift+Enter for multi-line input in pi.
     term.onData((data) => {
       if (ws.readyState === WebSocket.OPEN) {
+        const processed = data.includes('\n') ? data.replace(/\r?\n/g, '\x1b[13;2u') : data
         const encoder = new TextEncoder()
-        ws.send(encoder.encode(data))
+        ws.send(encoder.encode(processed))
       }
     })
 
@@ -359,6 +386,12 @@ export function useTerminal(sessionName: string, hostId?: string) {
         document.removeEventListener('dragover', handlers.dragOverHandler, true)
         document.removeEventListener('drop', handlers.dropHandler, true)
       }
+      // Cleanup paste handler
+      const pasteH = (termRef.current as any).__docPasteHandler
+      if (pasteH) document.removeEventListener('paste', pasteH, true)
+      // Cleanup shift+enter handler
+      const seH = (termRef.current as any).__shiftEnterHandler
+      if (seH) containerRef.current?.removeEventListener('keydown', seH, true)
       termRef.current.dispose()
       termRef.current = null
     }
