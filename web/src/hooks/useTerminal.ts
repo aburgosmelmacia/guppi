@@ -230,6 +230,21 @@ export function useTerminal(sessionName: string, hostId?: string) {
       e.preventDefault()
     })
 
+    // Multi-line paste: intercept paste event at document level before xterm.js
+    // processes it. Send the full clipboard text directly via WebSocket.
+    const onDocPaste = (e: ClipboardEvent) => {
+      if (!container.contains(document.activeElement)) return
+      const text = e.clipboardData?.getData('text/plain')
+      if (!text) return
+      e.preventDefault()
+      e.stopPropagation()
+      if (wsRef.current?.readyState === WebSocket.OPEN) {
+        wsRef.current.send(new TextEncoder().encode(text))
+      }
+    }
+    document.addEventListener('paste', onDocPaste, true)
+    ;(term as any).__docPasteHandler = onDocPaste
+
     // Fit terminal to container — retry a few times to handle layout settling
     const doFit = () => {
       try {
