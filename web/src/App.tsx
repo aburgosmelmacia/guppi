@@ -429,6 +429,7 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
           onSettings={navigateToSettings}
           onNewSession={openNewSessionModal}
           onSplit={() => navigateTo(null, 'split')}
+          onTasks={() => navigateTo(null, 'tasks')}
           onThemeToggle={() => {
             const next = prefs.theme === 'light' ? 'dark' : 'light'
             applyTheme(next, prefs.custom_theme)
