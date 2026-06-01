@@ -654,7 +654,7 @@ func Run(ctx context.Context, opts *Options) error {
 				json.NewEncoder(w).Encode(&prefs)
 			})
 
-			// File upload — accepts multipart form, saves to /tmp/guppi-uploads/
+			// File upload — saves to /tmp/guppi-uploads/YYYY-MM-DD/ with random names
 			r.Post("/upload", func(w http.ResponseWriter, r *http.Request) {
 				if err := r.ParseMultipartForm(50 << 20); err != nil {
 					http.Error(w, "upload too large", http.StatusRequestEntityTooLarge)
@@ -667,9 +667,18 @@ func Run(ctx context.Context, opts *Options) error {
 				}
 				defer file.Close()
 
-				uploadDir := "/tmp/guppi-uploads"
+				// Date-based subfolder for easy cleanup
+				today := time.Now().Format("2006-01-02")
+				uploadDir := filepath.Join("/tmp/guppi-uploads", today)
 				os.MkdirAll(uploadDir, 0755)
-				dstPath := filepath.Join(uploadDir, header.Filename)
+
+				// Random name, keep original extension
+				ext := filepath.Ext(header.Filename)
+				if ext == "" {
+					ext = ".png"
+				}
+				randomName := fmt.Sprintf("%x%s", time.Now().UnixNano(), ext)
+				dstPath := filepath.Join(uploadDir, randomName)
 				dst, err := os.Create(dstPath)
 				if err != nil {
 					http.Error(w, "save failed", http.StatusInternalServerError)

@@ -244,10 +244,33 @@ export function useTerminal(sessionName: string, hostId?: string) {
       if (!container.contains(e.target as Node)) return
       const ws = wsRef.current
       if (!ws || ws.readyState !== WebSocket.OPEN) return
+
       e.preventDefault()
       e.stopImmediatePropagation()
 
-      // Check for images in clipboard first
+      // Try navigator.clipboard API first (handles images on Linux)
+      if (navigator.clipboard?.read) {
+        navigator.clipboard.read().then(async (clipItems) => {
+          for (const ci of clipItems) {
+            for (const type of ci.types) {
+              if (type.startsWith('image/')) {
+                const blob = await ci.getType(type)
+                const ext = type.split('/')[1] || 'png'
+                const file = new File([blob], `clipboard-${Date.now()}.${ext}`, { type })
+                const form = new FormData(); form.append('file', file)
+                const res = await fetch('/api/upload', { method: 'POST', body: form })
+                const data = await res.json()
+                if (data.path && ws.readyState === WebSocket.OPEN) {
+                  ws.send(new TextEncoder().encode(data.path + ' '))
+                }
+                return
+              }
+            }
+          }
+        }).catch(() => {})
+      }
+
+      // Fallback: check clipboardData items (works for Ctrl+C/V images on Windows/Mac)
       const items = e.clipboardData?.items
       if (items) {
         for (let i = 0; i < items.length; i++) {
@@ -255,8 +278,9 @@ export function useTerminal(sessionName: string, hostId?: string) {
           if (item.type.startsWith('image/')) {
             const file = item.getAsFile()
             if (file) {
-              const form = new FormData()
-              form.append('file', file)
+              const ext = file.type.split('/')[1] || 'png'
+              const renamed = new File([file], `clipboard-${Date.now()}.${ext}`, { type: file.type })
+              const form = new FormData(); form.append('file', renamed)
               fetch('/api/upload', { method: 'POST', body: form })
                 .then(r => r.json())
                 .then(data => {
@@ -264,7 +288,7 @@ export function useTerminal(sessionName: string, hostId?: string) {
                     ws.send(new TextEncoder().encode(data.path + ' '))
                   }
                 }).catch(() => {})
-              return  // Don't also paste as text
+              return
             }
           }
         }
