@@ -3,6 +3,7 @@ import { Sidebar } from './components/Sidebar'
 import { Terminal } from './components/Terminal'
 import { Overview } from './components/Overview'
 import { SplitView } from './components/SplitView'
+import { NotionTasks } from './components/NotionTasks'
 import { QuickSwitcher } from './components/QuickSwitcher'
 import { NewSessionModal } from './components/NewSessionModal'
 import { TopBar } from './components/TopBar'
@@ -23,7 +24,7 @@ import { usePreferencesProvider, usePreferences, PreferencesContext } from './ho
 import { useAuth } from './hooks/useAuth'
 import { applyTheme } from './theme'
 
-type View = 'overview' | 'session' | 'settings' | 'setup' | 'split'
+type View = 'overview' | 'session' | 'settings' | 'setup' | 'split' | 'tasks'
 
 function getViewFromPath(): { view: View; sessionKey: string | null } {
   if (window.location.pathname === '/settings') {
@@ -34,6 +35,9 @@ function getViewFromPath(): { view: View; sessionKey: string | null } {
   }
   if (window.location.pathname === '/split') {
     return { view: 'split', sessionKey: null }
+  }
+  if (window.location.pathname === '/tasks') {
+    return { view: 'tasks', sessionKey: null }
   }
   // /session/<host>/<name> or /session/<name> (backward compat)
   const hostMatch = window.location.pathname.match(/^\/session\/([^/]+)\/(.+)$/)
@@ -142,6 +146,8 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
       path = '/setup'
     } else if (view === 'split') {
       path = '/split'
+    } else if (view === 'tasks') {
+      path = '/tasks'
     } else if (sessKey) {
       const { host, name } = parseSessionKey(sessKey)
       if (host) {
@@ -454,7 +460,9 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
           />
         )}
         <div className="flex-1 flex flex-col overflow-hidden">
-          {currentView === 'split' ? (
+          {currentView === 'tasks' ? (
+            <NotionTasks />
+          ) : currentView === 'split' ? (
             <SplitView
               sessions={sessions}
               onSessionSelect={handleSessionSelect}

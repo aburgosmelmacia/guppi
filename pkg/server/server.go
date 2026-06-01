@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -46,6 +47,7 @@ type Options struct {
 	Port            int
 	Host            string
 	SocketPath      string
+	NotionToken     string
 	Client          *tmux.Client
 	StateMgr        *state.Manager
 	Tracker         *toolevents.Tracker
@@ -356,6 +358,50 @@ func Run(ctx context.Context, opts *Options) error {
 					opts.StateMgr.UpdateSessions(fresh)
 				}
 				w.WriteHeader(http.StatusNoContent)
+			})
+
+			r.Post("/session/start", func(w http.ResponseWriter, r *http.Request) {
+				var req struct {
+					TaskID    string `json:"task_id"`
+					Title     string `json:"title"`
+					Workspace string `json:"workspace,omitempty"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.TaskID == "" {
+					http.Error(w, "task_id is required", http.StatusBadRequest)
+					return
+				}
+
+				// Inject system-level context from MEMORY.md for workspace setup
+				prompt := fmt.Sprintf(`Eres asistente de código encargado de la tarea %s: %s.
+
+Tus objetivos:
+1. Revisa la descripción de la tarea en Notion (si necesitas más contexto, pídelo)
+2. Propón un plan de trabajo detallado
+3. Identifica dudas o puntos que necesiten aclaración
+4. Antes de empezar, crea un workspace aislado siguiendo las reglas del proyecto`, req.TaskID, req.Title)
+
+				sessionName := req.TaskID
+				if req.Workspace != "" {
+					sessionName = req.Workspace
+				}
+
+				// Create tmux session running pi with the task prompt
+				cmd := exec.Command("tmux", "new-session", "-d", "-s", sessionName,
+					"pi", prompt)
+				if err := cmd.Run(); err != nil {
+					http.Error(w, "failed to create session: "+err.Error(), http.StatusInternalServerError)
+					return
+				}
+
+				// Refresh guppi session list
+				if fresh, err := opts.Client.ListSessions(); err == nil {
+					opts.StateMgr.UpdateSessions(fresh)
+				}
+
+				json.NewEncoder(w).Encode(map[string]string{
+					"session": sessionName,
+					"status":  "created",
+				})
 			})
 
 			r.Post("/session/select-window", func(w http.ResponseWriter, r *http.Request) {
@@ -691,6 +737,46 @@ func Run(ctx context.Context, opts *Options) error {
 					"path": dstPath,
 					"name": header.Filename,
 				})
+			})
+
+			// Notion tasks proxy — queries the Tareas (MelmacIA) database
+			r.Get("/notion/tasks", func(w http.ResponseWriter, r *http.Request) {
+				if opts.NotionToken == "" {
+					http.Error(w, "Notion token not configured", http.StatusServiceUnavailable)
+					return
+				}
+
+				dbID := r.URL.Query().Get("db_id")
+				if dbID == "" {
+					dbID = "8be299c1-8910-41f0-90a2-c7de07f60218"
+				}
+				pageSize := r.URL.Query().Get("page_size")
+				if pageSize == "" {
+					pageSize = "50"
+				}
+
+				filterJSON := `{\"or\":[` +
+					`{\"property\":\"Estado\",\"status\":{\"equals\":\"No empezado\"}},` +
+					`{\"property\":\"Estado\",\"status\":{\"equals\":\"En curso\"}},` +
+					`{\"property\":\"Estado\",\"select\":{\"equals\":\"Pendiente\"}}` +
+					`]}`
+
+				bodyStr := fmt.Sprintf(`{\"page_size\":%s,\"filter\":%s,\"sorts\":[{\"property\":\"Fecha límite\",\"direction\":\"ascending\"}]}`, pageSize, filterJSON)
+
+				nreq, _ := http.NewRequest("POST", "https://api.notion.com/v1/databases/"+dbID+"/query", strings.NewReader(bodyStr))
+				nreq.Header.Set("Authorization", "Bearer "+opts.NotionToken)
+				nreq.Header.Set("Notion-Version", "2022-06-28")
+				nreq.Header.Set("Content-Type", "application/json")
+
+				resp, err := http.DefaultClient.Do(nreq)
+				if err != nil {
+					http.Error(w, "notion query failed", http.StatusBadGateway)
+					return
+				}
+				defer resp.Body.Close()
+
+				w.Header().Set("Content-Type", "application/json")
+				io.Copy(w, resp.Body)
 			})
 
 			// Pairing code generation (for the hub to generate codes)

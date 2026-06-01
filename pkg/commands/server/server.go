@@ -207,6 +207,7 @@ func Execute(ctx context.Context, c *cli.Command) error {
 		Port:            int(c.Int("port")),
 		Host:            host,
 		SocketPath:      c.String("socket"),
+		NotionToken:     os.Getenv("NOTION_TOKEN"),
 		Client:          client,
 		StateMgr:        stateMgr,
 		Tracker:         tracker,
