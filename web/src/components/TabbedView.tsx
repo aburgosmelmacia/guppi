@@ -578,6 +578,48 @@ export function TabbedView({ sessions, onNavigateSplit, getSessionEvents, getSes
         closeTab(activeId)
         return
       }
+
+      // Ctrl+Shift+Arrow → move focus between panes within the active tab
+      if (mod && e.shiftKey && !e.altKey && activeTab &&
+          (e.key === 'ArrowRight' || e.key === 'ArrowLeft' || e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+        const cols = activeTab.cols
+        const rows = activeTab.rows
+        if (cols <= 1 && rows <= 1) return // single cell, nothing to navigate
+
+        // Find which pane currently has focus
+        const cells = getCells(activeTab)
+        let focusedIdx = -1
+        for (let i = 0; i < cells.length; i++) {
+          const lp = livePanesRef.current.get(cells[i].id)
+          if (lp && lp.termEl.contains(document.activeElement as Node)) {
+            focusedIdx = i
+            break
+          }
+        }
+        if (focusedIdx < 0) return // no pane focused
+
+        const row = Math.floor(focusedIdx / cols)
+        const col = focusedIdx % cols
+        let newRow = row, newCol = col
+
+        switch (e.key) {
+          case 'ArrowRight': newCol = (col + 1) % cols; break
+          case 'ArrowLeft':  newCol = (col - 1 + cols) % cols; break
+          case 'ArrowDown':  newRow = (row + 1) % rows; break
+          case 'ArrowUp':    newRow = (row - 1 + rows) % rows; break
+        }
+
+        const targetIdx = newRow * cols + newCol
+        if (targetIdx !== focusedIdx && targetIdx < cells.length) {
+          const targetCell = cells[targetIdx]
+          const targetLp = livePanesRef.current.get(targetCell.id)
+          if (targetLp && targetCell.sessionName) {
+            e.preventDefault()
+            targetLp.term.focus()
+          }
+        }
+        return
+      }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
