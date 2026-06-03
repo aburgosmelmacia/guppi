@@ -551,7 +551,7 @@ export function TabbedView({ sessions, onNavigateSplit, getSessionEvents, getSes
       }
 
       // Alt+ArrowRight → next tab
-      if (e.altKey && !e.metaKey && !e.ctrlKey && e.key === 'ArrowRight' && tabs.length > 1) {
+      if (e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey && e.key === 'ArrowRight' && tabs.length > 1) {
         e.preventDefault()
         const idx = tabs.findIndex(t => t.id === activeId)
         const nextIdx = (idx + 1) % tabs.length
@@ -570,7 +570,7 @@ export function TabbedView({ sessions, onNavigateSplit, getSessionEvents, getSes
       }
 
       // Alt+ArrowLeft → previous tab
-      if (e.altKey && !e.metaKey && !e.ctrlKey && e.key === 'ArrowLeft' && tabs.length > 1) {
+      if (e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey && e.key === 'ArrowLeft' && tabs.length > 1) {
         e.preventDefault()
         const idx = tabs.findIndex(t => t.id === activeId)
         const prevIdx = (idx - 1 + tabs.length) % tabs.length

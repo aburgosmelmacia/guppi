@@ -179,11 +179,14 @@ export function useTerminal(sessionName: string, hostId?: string) {
             key === 'l' || key === ',' || key === '\\' || key === ' ')) {
           return false
         }
-        // Let Ctrl+Arrows pass through for tab navigation
-        if (key === 'arrowright' || key === 'arrowleft' || key === 'arrowup' || key === 'arrowdown') {
+        if (e.shiftKey && (key === '/' || key === '?')) {
           return false
         }
-        if (e.shiftKey && (key === '/' || key === '?')) {
+      }
+      // Let Alt+Arrow pass through for tab navigation
+      if (e.type === 'keydown' && e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
+        const key = e.key.toLowerCase()
+        if (key === 'arrowright' || key === 'arrowleft') {
           return false
         }
       }
