@@ -470,27 +470,26 @@ export function TabbedView({ sessions, onNavigateSplit, getSessionEvents, getSes
       body.style.cssText = 'flex:1;min-height:0;padding:2px;position:relative'
       paneEl.appendChild(body)
 
-      // Drag & drop file upload
-      let dragOver = false
-      body.addEventListener('dragover', (e) => {
+      // Drag & drop — use document-level capture like paste handler
+      const onDragOver = (e: DragEvent) => {
+        if (!paneEl.contains(e.target as Node)) return
         e.preventDefault()
         e.stopPropagation()
         if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'
-        if (!dragOver) {
-          dragOver = true
-          paneEl.style.border = '2px solid var(--primary)'
-          paneEl.style.background = 'color-mix(in oklch, var(--primary) 5%, var(--background))'
+        paneEl.style.border = '2px solid var(--primary)'
+        paneEl.style.background = 'color-mix(in oklch, var(--primary) 5%, var(--background))'
+      }
+      const onDragLeave = (e: DragEvent) => {
+        if (!paneEl.contains(e.target as Node)) return
+        if (!paneEl.contains((e as any).relatedTarget as Node)) {
+          paneEl.style.border = '1px solid var(--border)'
+          paneEl.style.background = 'var(--background)'
         }
-      })
-      body.addEventListener('dragleave', () => {
-        dragOver = false
-        paneEl.style.border = '1px solid var(--border)'
-        paneEl.style.background = 'var(--background)'
-      })
-      body.addEventListener('drop', (e) => {
+      }
+      const onDrop = (e: DragEvent) => {
+        if (!paneEl.contains(e.target as Node)) return
         e.preventDefault()
         e.stopPropagation()
-        dragOver = false
         paneEl.style.border = '1px solid var(--border)'
         paneEl.style.background = 'var(--background)'
         const file = e.dataTransfer?.files?.[0]
@@ -499,7 +498,10 @@ export function TabbedView({ sessions, onNavigateSplit, getSessionEvents, getSes
         if (lp && lp.ws && lp.ws.readyState === WebSocket.OPEN) {
           uploadFile(file, lp.ws)
         }
-      })
+      }
+      document.addEventListener('dragover', onDragOver, true)
+      document.addEventListener('dragleave', onDragLeave, true)
+      document.addEventListener('drop', onDrop, true)
 
       if (!pane.sessionName) {
         // Empty cell
