@@ -222,8 +222,13 @@ export function TabbedView({ sessions, onNavigateSplit, getSessionEvents, getSes
     termEl.addEventListener('keydown', onShiftEnter, true)
 
     term.attachCustomKeyEventHandler((e) => {
-      // Let Ctrl+Arrow pass through for tab/pane navigation
+      // Let Ctrl+Arrow pass through for pane navigation
       if ((e.metaKey || e.ctrlKey) && (e.key === 'ArrowRight' || e.key === 'ArrowLeft' || e.key === 'ArrowUp' || e.key === 'ArrowDown') && e.type === 'keydown') {
+        e.preventDefault()
+        return false
+      }
+      // Let Alt+Arrow pass through for tab navigation
+      if (e.altKey && !e.metaKey && !e.ctrlKey && (e.key === 'ArrowRight' || e.key === 'ArrowLeft') && e.type === 'keydown') {
         e.preventDefault()
         return false
       }
@@ -545,21 +550,40 @@ export function TabbedView({ sessions, onNavigateSplit, getSessionEvents, getSes
         return
       }
 
-      // Ctrl+ArrowRight → next tab (works when browser captures Ctrl+Tab)
-      if (mod && e.key === 'ArrowRight' && !e.shiftKey && tabs.length > 1) {
+      // Alt+ArrowRight → next tab
+      if (e.altKey && !e.metaKey && !e.ctrlKey && e.key === 'ArrowRight' && tabs.length > 1) {
         e.preventDefault()
         const idx = tabs.findIndex(t => t.id === activeId)
-        const next = tabs[(idx + 1) % tabs.length]
-        setActiveId(next.id)
+        const nextIdx = (idx + 1) % tabs.length
+        setActiveId(tabs[nextIdx].id)
+        // Focus first pane's terminal in the new tab
+        setTimeout(() => {
+          const cells = getCells(tabs[nextIdx])
+          for (const c of cells) {
+            if (c.sessionName) {
+              const lp = livePanesRef.current.get(c.id)
+              if (lp) { lp.term.focus(); break }
+            }
+          }
+        }, 50)
         return
       }
 
-      // Ctrl+ArrowLeft → previous tab (works when browser captures Ctrl+Tab)
-      if (mod && e.key === 'ArrowLeft' && !e.shiftKey && tabs.length > 1) {
+      // Alt+ArrowLeft → previous tab
+      if (e.altKey && !e.metaKey && !e.ctrlKey && e.key === 'ArrowLeft' && tabs.length > 1) {
         e.preventDefault()
         const idx = tabs.findIndex(t => t.id === activeId)
-        const prev = tabs[(idx - 1 + tabs.length) % tabs.length]
-        setActiveId(prev.id)
+        const prevIdx = (idx - 1 + tabs.length) % tabs.length
+        setActiveId(tabs[prevIdx].id)
+        setTimeout(() => {
+          const cells = getCells(tabs[prevIdx])
+          for (const c of cells) {
+            if (c.sessionName) {
+              const lp = livePanesRef.current.get(c.id)
+              if (lp) { lp.term.focus(); break }
+            }
+          }
+        }, 50)
         return
       }
 
