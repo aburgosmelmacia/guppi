@@ -222,13 +222,13 @@ export function TabbedView({ sessions, onNavigateSplit, getSessionEvents, getSes
     termEl.addEventListener('keydown', onShiftEnter, true)
 
     term.attachCustomKeyEventHandler((e) => {
-      // Let Ctrl+Arrow pass through for pane navigation
-      if ((e.metaKey || e.ctrlKey) && (e.key === 'ArrowRight' || e.key === 'ArrowLeft' || e.key === 'ArrowUp' || e.key === 'ArrowDown') && e.type === 'keydown') {
+      // Let Alt+Arrow pass through for tab navigation
+      if (e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey && (e.key === 'ArrowRight' || e.key === 'ArrowLeft') && e.type === 'keydown') {
         e.preventDefault()
         return false
       }
-      // Let Alt+Arrow pass through for tab navigation
-      if (e.altKey && !e.metaKey && !e.ctrlKey && (e.key === 'ArrowRight' || e.key === 'ArrowLeft') && e.type === 'keydown') {
+      // Let Alt+Shift+Arrow pass through for pane navigation
+      if (e.altKey && e.shiftKey && !e.metaKey && !e.ctrlKey && (e.key === 'ArrowRight' || e.key === 'ArrowLeft' || e.key === 'ArrowUp' || e.key === 'ArrowDown') && e.type === 'keydown') {
         e.preventDefault()
         return false
       }
@@ -604,8 +604,8 @@ export function TabbedView({ sessions, onNavigateSplit, getSessionEvents, getSes
         return
       }
 
-      // Ctrl+Shift+Arrow → move focus between panes within the active tab
-      if (mod && e.shiftKey && !e.altKey && activeTab &&
+      // Alt+Shift+Arrow → move focus between panes within the active tab
+      if (e.altKey && e.shiftKey && !e.metaKey && !e.ctrlKey && activeTab &&
           (e.key === 'ArrowRight' || e.key === 'ArrowLeft' || e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
         const cols = activeTab.cols
         const rows = activeTab.rows
