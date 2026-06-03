@@ -592,7 +592,18 @@ export function TabbedView({ sessions, onNavigateSplit, getSessionEvents, getSes
         e.preventDefault()
         const num = parseInt(e.key) - 1
         if (num < tabs.length) {
-          setActiveId(tabs[num].id)
+          const tab = tabs[num]
+          setActiveId(tab.id)
+          // Focus first pane's terminal
+          setTimeout(() => {
+            const cells = getCells(tab)
+            for (const c of cells) {
+              if (c.sessionName) {
+                const lp = livePanesRef.current.get(c.id)
+                if (lp) { lp.term.focus(); break }
+              }
+            }
+          }, 50)
         }
         return
       }
@@ -700,7 +711,20 @@ export function TabbedView({ sessions, onNavigateSplit, getSessionEvents, getSes
             whiteSpace: 'nowrap', userSelect: 'none',
             fontWeight: tab.id === activeId ? 600 : 400,
           }}
-            onClick={() => { setActiveId(tab.id); persistLastOpened({ ...lastOpened, [tab.id]: Date.now() }) }}
+            onClick={() => {
+              setActiveId(tab.id)
+              persistLastOpened({ ...lastOpened, [tab.id]: Date.now() })
+              // Focus first pane's terminal after tab switch
+              setTimeout(() => {
+                const cells = getCells(tab)
+                for (const c of cells) {
+                  if (c.sessionName) {
+                    const lp = livePanesRef.current.get(c.id)
+                    if (lp) { lp.term.focus(); break }
+                  }
+                }
+              }, 80)
+            }}
             onDoubleClick={() => startRename(tab)}
             title={tab.cols + '×' + tab.rows + ' — ' + tab.panes.filter(p => p.sessionName).length + ' sesiones — doble click para renombrar'}
           >
