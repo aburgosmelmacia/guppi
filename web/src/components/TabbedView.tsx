@@ -222,8 +222,9 @@ export function TabbedView({ sessions, onNavigateSplit, getSessionEvents, getSes
     termEl.addEventListener('keydown', onShiftEnter, true)
 
     term.attachCustomKeyEventHandler((e) => {
-      // Let Ctrl+Arrow pass through for tab navigation
+      // Let Ctrl+Arrow pass through for tab/pane navigation
       if ((e.metaKey || e.ctrlKey) && (e.key === 'ArrowRight' || e.key === 'ArrowLeft' || e.key === 'ArrowUp' || e.key === 'ArrowDown') && e.type === 'keydown') {
+        e.preventDefault()
         return false
       }
       // Let Alt+1..9 pass through for direct tab access
