@@ -1,7 +1,10 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
+import { ClipboardAddon } from '@xterm/addon-clipboard'
 import { type Session } from '../hooks/useSessions'
+import { usePreferences } from '../hooks/usePreferences'
+import { getXtermTheme } from '../theme'
 import '@xterm/xterm/css/xterm.css'
 
 interface PanelLayout {
@@ -11,17 +14,26 @@ interface PanelLayout {
 
 const STORAGE_KEY = 'guppi:split-layout'
 
-function saveLayout(panels: PanelLayout[]): void {
+interface SavedLayout {
+  cols: number
+  rows: number
+  panels: PanelLayout[]
+}
+
+function saveLayout(panels: PanelLayout[], cols: number, rows: number): void {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(panels))
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ cols, rows, panels }))
   } catch {}
 }
 
-function loadLayout(): PanelLayout[] | null {
+function loadLayout(): SavedLayout | null {
   try {
     const data = localStorage.getItem(STORAGE_KEY)
     if (!data) return null
-    return JSON.parse(data) as PanelLayout[]
+    const parsed = JSON.parse(data)
+    // Handle legacy format (just an array of panels)
+    if (Array.isArray(parsed)) return { cols: 0, rows: 0, panels: parsed }
+    return { cols: parsed.cols || 0, rows: parsed.rows || 0, panels: parsed.panels || [] }
   } catch { return null }
 }
 
@@ -42,10 +54,6 @@ interface Panel {
   emptyEl?: HTMLDivElement
 }
 
-const XTERM_THEME = { background:'#0d1117', foreground:'#c9d1d9', cursor:'#c9d1d9',
-  selectionBackground:'#264f78', black:'#484f58', red:'#ff7b72', green:'#3fb950',
-  yellow:'#d29922', blue:'#58a6ff', magenta:'#bc8cff', cyan:'#39c5cf', white:'#c9d1d9' }
-
 export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitViewProps) {
   const gridRef = useRef<HTMLDivElement>(null)
   const panelsRef = useRef<Panel[]>([])
@@ -55,8 +63,24 @@ export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitV
   const [showGridPicker, setShowGridPicker] = useState(false)
   const [cols, setCols] = useState(2)
   const [rows, setRows] = useState(1)
+  const { prefs } = usePreferences()
   const sessionsRef = useRef(sessions)
   sessionsRef.current = sessions
+  const colsRef = useRef(cols)
+  const rowsRef = useRef(rows)
+  colsRef.current = cols
+  rowsRef.current = rows
+
+  // Update terminal themes when dark/light mode changes
+  useEffect(() => {
+    const newTheme = getXtermTheme(prefs.theme)
+    for (const panel of panelsRef.current) {
+      try {
+        panel.term.options.theme = newTheme
+        panel.term.refresh(0, panel.term.rows - 1)
+      } catch {}
+    }
+  }, [prefs.theme])
 
   const connectSession = useCallback((panel: Panel, name: string, windowIdx?: number | null) => {
     console.log('[split] connectSession', {panelId: panel.id, sessionName: name, windowIdx})
@@ -105,7 +129,13 @@ export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitV
         navigator.clipboard?.writeText(sel).catch(() => {})
       }
     })
-    panel.term.onData(d => { if (ws.readyState === WebSocket.OPEN) ws.send(new TextEncoder().encode(d)) })
+    panel.term.onData(d => {
+      if (ws.readyState === WebSocket.OPEN) {
+        // Replace newlines with CSI u Shift+Enter for multi-line input
+        const processed = d.includes('\n') ? d.replace(/\r?\n/g, '\x1b[13;2u') : d
+        ws.send(new TextEncoder().encode(processed))
+      }
+    })
     panel.term.onResize(({cols, rows}) => {
       if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({type:'resize', cols, rows}))
     })
@@ -116,7 +146,7 @@ export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitV
       sessionName: p.sessionName,
       windowIdx: p.windowIdx,
     }))
-    saveLayout(layout)
+    saveLayout(layout, colsRef.current, rowsRef.current)
   }, [])
 
   const closePanelHandler = useCallback((id: number) => {
@@ -130,6 +160,9 @@ export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitV
     // Cleanup shift+enter handler
     const sh = (p.term as any).__shiftEnterHandler
     if (sh) p.term.element?.removeEventListener('keydown', sh, true)
+    // Cleanup paste handler
+    const ph = (p.term as any).__docPasteHandler
+    if (ph) document.removeEventListener('paste', ph, true)
     p.term.dispose()
     p.element.remove()
     panelsRef.current = panelsRef.current.filter(x => x.id !== id)
@@ -157,27 +190,27 @@ export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitV
     const el = document.createElement('div')
     el.className = 'split-panel'
     el.dataset.panel = String(id)
-    el.style.cssText = 'border:1px solid #30363d;border-radius:4px;display:flex;flex-direction:column;overflow:hidden;min-height:0;background:#0d1117;position:relative'
+    el.style.cssText = 'border:1px solid var(--border);border-radius:4px;display:flex;flex-direction:column;overflow:hidden;min-height:0;background:var(--background);position:relative'
 
     // Header with name and close button
     const header = document.createElement('div')
-    header.style.cssText = 'display:flex;align-items:center;justify-content:space-between;padding:2px 8px;background:#161b22;font-size:11px;color:#8b949e;user-select:none;flex-shrink:0'
+    header.style.cssText = 'display:flex;align-items:center;justify-content:space-between;padding:2px 8px;background:var(--card);font-size:11px;color:var(--muted-foreground);user-select:none;flex-shrink:0'
 
     const nameSpan = document.createElement('span')
     const idBadge = document.createElement('span')
-    idBadge.style.cssText = 'font-size:9px;color:#484f58;margin-right:6px'
+    idBadge.style.cssText = 'font-size:9px;color:var(--muted-foreground);margin-right:6px'
     idBadge.textContent = '#' + id
     nameSpan.appendChild(idBadge)
     const nameStrong = document.createElement('span')
     nameStrong.className = 'split-name'
-    nameStrong.style.cssText = 'font-weight:600;color:#c9d1d9'
+    nameStrong.style.cssText = 'font-weight:600;color:var(--foreground)'
     nameStrong.textContent = sessionName || '\u2014'
     nameSpan.appendChild(nameStrong)
 
     const closeSpan = document.createElement('span')
     closeSpan.className = 'split-close-btn'
     closeSpan.dataset.panelId = String(id)
-    closeSpan.style.cssText = 'cursor:pointer;padding:0 4px;color:#484f58;font-size:13px'
+    closeSpan.style.cssText = 'cursor:pointer;padding:0 4px;color:var(--muted-foreground);font-size:13px'
     closeSpan.textContent = '\u2715'
     closeSpan.title = 'Close panel'
 
@@ -196,8 +229,8 @@ export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitV
 
     // Empty state
     const emptyEl = document.createElement('div')
-    emptyEl.style.cssText = 'position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#484f58;font-size:13px;cursor:pointer;z-index:2;flex-direction:column;gap:6px'
-    emptyEl.innerHTML = '\u2B24 Click para asignar sesi\u00f3n<div style="font-size:10px;color:#30363d">o pulsa \uff0b Panel</div>'
+    emptyEl.style.cssText = 'position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--muted-foreground);font-size:13px;cursor:pointer;z-index:2;flex-direction:column;gap:6px'
+    emptyEl.innerHTML = '\u2B24 Click para asignar sesi\u00f3n<div style="font-size:10px;color:var(--border)">o pulsa \uff0b Panel</div>'
     emptyEl.addEventListener('click', () => setPickerPanel(id))
     if (!sessionName) body.appendChild(emptyEl)
 
@@ -205,7 +238,7 @@ export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitV
     const dropOverlay = document.createElement('div')
     dropOverlay.className = 'guppi-drop-overlay'
     dropOverlay.dataset.panelId = String(id)
-    dropOverlay.style.cssText = 'position:absolute;inset:0;background:rgba(31,111,235,0.15);border:2px dashed #1f6feb;border-radius:4px;display:none;align-items:center;justify-content:center;z-index:10;font-size:14px;color:#58a6ff;font-weight:600;pointer-events:none'
+    dropOverlay.style.cssText = 'position:absolute;inset:0;background:color-mix(in oklch, var(--primary) 15%, transparent);border:2px dashed var(--primary);border-radius:4px;display:none;align-items:center;justify-content:center;z-index:10;font-size:14px;color:var(--primary);font-weight:600;pointer-events:none'
     dropOverlay.textContent = 'Soltar archivo para subir'
     body.appendChild(dropOverlay)
 
@@ -214,18 +247,60 @@ export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitV
 
     grid.appendChild(el)
 
-    // Terminal
+    // Terminal — use dynamic theme from preferences, same as regular view
+    const xtermTheme = getXtermTheme(prefs.theme)
     const term = new Terminal({ cursorBlink:true, cursorStyle:'bar', fontSize:13,
-      fontFamily:"'JetBrains Mono','Fira Code',Menlo,Monaco,monospace", theme: XTERM_THEME,
-      scrollback:5000, allowProposedApi:true })
+      fontFamily:"'JetBrains Mono','Fira Code',Menlo,Monaco,monospace", theme: xtermTheme,
+      scrollback:5000, allowProposedApi:true, rightClickSelectsWord:true,
+      macOptionClickForcesSelection:true })
     const fit = new FitAddon()
     term.loadAddon(fit)
+    term.loadAddon(new ClipboardAddon())
     term.open(body)
     // Fit to container — connect WebSocket only after dimensions are correct
     const doFit = () => { try { fit.fit(); return true } catch { return false } }
     const ro = new ResizeObserver(doFit)
     ro.observe(body)
     ;(term as any).__resizeObserver = ro
+
+    // Ctrl+C: copy selection to clipboard (same as regular terminal view)
+    term.attachCustomKeyEventHandler((e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === 'c' && e.type === 'keydown') {
+        const selection = term.getSelection()
+        if (selection) {
+          navigator.clipboard?.writeText(selection)
+          term.clearSelection()
+          return false
+        }
+      }
+      return true
+    })
+
+    // Auto-copy to clipboard on text selection (like iTerm2)
+    term.onSelectionChange(() => {
+      const sel = term.getSelection()
+      if (sel) {
+        navigator.clipboard?.writeText(sel).catch(() => {})
+      }
+    })
+
+    // Multi-line paste: intercept paste events and replace newlines
+    // with CSI u Shift+Enter sequences for proper multi-line input in pi/tmux.
+    const onDocPaste = (e: ClipboardEvent) => {
+      if (!body.contains(e.target as Node)) return
+      if (!el.isConnected) return
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      const text = e.clipboardData?.getData('text/plain')
+      if (!text) return
+      const p = panelsRef.current.find(x => x.id === id)
+      const ws = p?.ws
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(new TextEncoder().encode(text.replace(/\r?\n/g, '\x1b[13;2u')))
+      }
+    }
+    document.addEventListener('paste', onDocPaste, true)
+    ;(term as any).__docPasteHandler = onDocPaste
 
     panel = { id, sessionName: sessionName || null, windowIdx: windowIdx ?? null, term, fitAddon: fit, ws: null, element: el, emptyEl }
     panelsRef.current = [...panelsRef.current, panel]
@@ -238,10 +313,10 @@ export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitV
       doFit()
       const cols = term.cols
       const rows = term.rows
-      // cols/rows should be > 80/24 if fit worked
-      if (cols > 80 && rows > 24 && sessionName) {
+      // Connect once terminal is dimensioned (any non-zero size)
+      if (cols > 0 && rows > 0 && sessionName) {
         connectSession(panel, sessionName, windowIdx)
-      } else {
+      } else if (sessionName) {
         setTimeout(connectWhenReady, 50)
       }
     }
@@ -277,15 +352,28 @@ export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitV
     initDone.current = true
     const grid = gridRef.current
     if (!grid) return
-    grid.style.gridTemplateColumns = '1fr 1fr'
-    grid.style.gridTemplateRows = '1fr'
 
     const saved = loadLayout()
+    // Restore grid dimensions
+    let restoredCols = 2
+    let restoredRows = 1
+    if (saved && saved.cols > 0 && saved.rows > 0) {
+      restoredCols = saved.cols
+      restoredRows = saved.rows
+    } else if (saved && saved.panels.length >= 3) {
+      // Legacy: compute grid from panel count
+      restoredCols = Math.min(saved.panels.length, 6)
+    }
+    setCols(restoredCols)
+    setRows(restoredRows)
+    grid.style.gridTemplateColumns = `repeat(${restoredCols}, 1fr)`
+    grid.style.gridTemplateRows = `repeat(${restoredRows}, 1fr)`
+
     if (saved) {
-      if (saved.length === 0) {
+      if (saved.panels.length === 0) {
         createPanel()
       } else {
-        saved.forEach(p => createPanel(p.sessionName || undefined, undefined, p.windowIdx ?? undefined))
+        saved.panels.forEach(p => createPanel(p.sessionName || undefined, undefined, p.windowIdx ?? undefined))
       }
       return
     }
@@ -445,12 +533,12 @@ export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitV
 
   return (
     <div className="flex-1 flex flex-col overflow-hidden" style={{ position: 'relative' }}>
-      <div style={{ display:'flex', alignItems:'center', gap:8, padding:'4px 12px', background:'#161b22', borderBottom:'1px solid #30363d', flexShrink:0 }}>
-        <span style={{ fontSize:14, fontWeight:600, color:'#8b949e' }}>split view</span>
-        <button onClick={() => setShowGridPicker(p => !p)} style={{...btnStyle, background: showGridPicker ? '#30363d' : '#21262d'}} title="Grid size">▦ {cols}x{rows}</button>
-        <span style={{ fontSize:11, color:'#8b949e' }}>{panelCount} paneles</span>
+      <div style={{ display:'flex', alignItems:'center', gap:8, padding:'4px 12px', background:'var(--card)', borderBottom:'1px solid var(--border)', flexShrink:0 }}>
+        <span style={{ fontSize:14, fontWeight:600, color:'var(--muted-foreground)' }}>split view</span>
+        <button onClick={() => setShowGridPicker(p => !p)} style={{...btnStyle, background: showGridPicker ? 'var(--border)' : 'var(--secondary)'}} title="Grid size">▦ {cols}x{rows}</button>
+        <span style={{ fontSize:11, color:'var(--muted-foreground)' }}>{panelCount} paneles</span>
         <span style={{ flex:1 }} />
-        <button onClick={(e) => { if (e.isTrusted) openPicker() }} style={{...btnStyle, background:'#1f6feb'}}>+ Panel</button>
+        <button onClick={(e) => { if (e.isTrusted) openPicker() }} style={{...btnStyle, background:'var(--primary)', color:'var(--primary-foreground)'}}>+ Panel</button>
         <button onClick={onNavigateSplit} style={btnStyle}>{'\u2B20'} Overview</button>
       </div>
 
@@ -458,16 +546,16 @@ export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitV
 
       {pickerPanel !== null && (
         <div id="split-picker" style={{
-          position: 'absolute', top: 42, right: 12, background: '#161b22',
-          border: '1px solid #30363d', borderRadius: 6, padding: 8,
+          position: 'absolute', top: 42, right: 12, background: 'var(--card)',
+          border: '1px solid var(--border)', borderRadius: 6, padding: 8,
           minWidth: 220, maxHeight: '50vh', overflowY: 'auto', zIndex: 100,
           boxShadow: '0 8px 24px rgba(0,0,0,0.4)'
         }}>
-          <div style={{ color:'#8b949e', marginBottom:6, fontSize:11, textTransform:'uppercase', letterSpacing:0.5 }}>
+          <div style={{ color:'var(--muted-foreground)', marginBottom:6, fontSize:11, textTransform:'uppercase', letterSpacing:0.5 }}>
             Seleccionar sesi&oacute;n
           </div>
           {pickerSessions.length === 0 ? (
-            <div style={{ color:'#484f58', fontSize:12, padding:8 }}>No hay sesiones disponibles</div>
+            <div style={{ color:'var(--muted-foreground)', fontSize:12, padding:8 }}>No hay sesiones disponibles</div>
           ) : pickerSessions.map(s => {
             const name = s.name
             const wins = s.windows || []
@@ -483,8 +571,8 @@ export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitV
                     <button key={label}
                       onClick={() => { createPanel(name, pickerPanel, w.index); setPickerPanel(null) }}
                       disabled={used}
-                      style={{ ...pickerBtnStyle, paddingLeft: 24, fontSize: 11, color: used ? '#484f58' : '#8b949e', cursor: used ? 'default' : 'pointer' }}
-                      onMouseEnter={e => { if (!used) (e.target as HTMLElement).style.background = '#21262d' }}
+                      style={{ ...pickerBtnStyle, paddingLeft: 24, fontSize: 11, color: used ? 'var(--muted-foreground)' : 'var(--muted-foreground)', cursor: used ? 'default' : 'pointer' }}
+                      onMouseEnter={e => { if (!used) (e.target as HTMLElement).style.background = 'var(--secondary)' }}
                       onMouseLeave={e => { (e.target as HTMLElement).style.background = 'none' }}>
                       {'\u2514'} {label}{w.name ? ' (' + w.name + ')' : ''}{used ? ' \u2014 en uso' : ''}
                     </button>
@@ -498,16 +586,16 @@ export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitV
 
       {showGridPicker && (
         <div data-grid-picker style={{
-          position: 'absolute', top: 42, left: 80, background: '#161b22',
-          border: '1px solid #30363d', borderRadius: 6, padding: 12, zIndex: 100,
+          position: 'absolute', top: 42, left: 80, background: 'var(--card)',
+          border: '1px solid var(--border)', borderRadius: 6, padding: 12, zIndex: 100,
           boxShadow: '0 8px 24px rgba(0,0,0,0.4)'
         }}>
-          <div style={{ color:'#8b949e', marginBottom:8, fontSize:11, textTransform:'uppercase', letterSpacing:0.5 }}>
+          <div style={{ color:'var(--muted-foreground)', marginBottom:8, fontSize:11, textTransform:'uppercase', letterSpacing:0.5 }}>
             Tama&ntilde;o del grid
           </div>
           <div style={{ display:'flex', gap:12, alignItems:'center' }}>
             <div>
-              <div style={{ fontSize:11, color:'#8b949e', marginBottom:4 }}>Columnas</div>
+              <div style={{ fontSize:11, color:'var(--muted-foreground)', marginBottom:4 }}>Columnas</div>
               <div style={{ display:'flex', gap:4 }}>
                 {[1,2,3,4,5,6].map(n => (
                   <button key={n}
@@ -517,15 +605,15 @@ export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitV
                     }}
                     style={{
                       width:28, height:28, borderRadius:4, cursor:'pointer', fontSize:12,
-                      background: cols === n ? '#1f6feb' : '#21262d',
-                      border: cols === n ? '1px solid #1f6feb' : '1px solid #30363d',
-                      color: cols === n ? '#fff' : '#c9d1d9'
+                      background: cols === n ? 'var(--primary)' : 'var(--secondary)',
+                      border: cols === n ? '1px solid var(--primary)' : '1px solid var(--border)',
+                      color: cols === n ? 'var(--primary-foreground)' : 'var(--foreground)'
                     }}>{n}</button>
                 ))}
               </div>
             </div>
             <div>
-              <div style={{ fontSize:11, color:'#8b949e', marginBottom:4 }}>Filas</div>
+              <div style={{ fontSize:11, color:'var(--muted-foreground)', marginBottom:4 }}>Filas</div>
               <div style={{ display:'flex', gap:4 }}>
                 {[1,2,3,4,5,6].map(n => (
                   <button key={n}
@@ -535,9 +623,9 @@ export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitV
                     }}
                     style={{
                       width:28, height:28, borderRadius:4, cursor:'pointer', fontSize:12,
-                      background: rows === n ? '#1f6feb' : '#21262d',
-                      border: rows === n ? '1px solid #1f6feb' : '1px solid #30363d',
-                      color: rows === n ? '#fff' : '#c9d1d9'
+                      background: rows === n ? 'var(--primary)' : 'var(--secondary)',
+                      border: rows === n ? '1px solid var(--primary)' : '1px solid var(--border)',
+                      color: rows === n ? 'var(--primary-foreground)' : 'var(--foreground)'
                     }}>{n}</button>
                 ))}
               </div>
@@ -545,12 +633,12 @@ export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitV
           </div>
           <div style={{ marginTop:8, display:'flex', justifyContent:'center' }}>
             <div style={{
-              display:'grid', gap:2, padding:4, background:'#0d1117', borderRadius:4,
+              display:'grid', gap:2, padding:4, background:'var(--background)', borderRadius:4,
               gridTemplateColumns: `repeat(${cols}, 16px)`,
               gridTemplateRows: `repeat(${rows}, 16px)`
             }}>
               {Array.from({length: cols * rows}).map((_, i) => (
-                <div key={i} style={{ background:'#30363d', borderRadius:2, width:16, height:16 }} />
+                <div key={i} style={{ background:'var(--border)', borderRadius:2, width:16, height:16 }} />
               ))}
             </div>
           </div>
@@ -561,12 +649,12 @@ export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitV
 }
 
 const btnStyle: React.CSSProperties = {
-  background: '#21262d', border: '1px solid #30363d', color: '#c9d1d9',
+  background: 'var(--secondary)', border: '1px solid var(--border)', color: 'var(--foreground)',
   padding: '4px 10px', borderRadius: 4, cursor: 'pointer', fontSize: 12,
 }
 
 const pickerBtnStyle: React.CSSProperties = {
   display: 'block', width: '100%', textAlign: 'left', padding: '6px 8px',
-  background: 'none', border: 'none', color: '#c9d1d9', cursor: 'pointer',
+  background: 'none', border: 'none', color: 'var(--foreground)', cursor: 'pointer',
   borderRadius: 3, fontSize: 12,
 }

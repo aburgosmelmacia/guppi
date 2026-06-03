@@ -2,7 +2,6 @@ import { useRef, useCallback, useState, useEffect } from 'react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { WebLinksAddon } from '@xterm/addon-web-links'
-import { ClipboardAddon, type IClipboardProvider, type ClipboardSelectionType } from '@xterm/addon-clipboard'
 import { usePreferences } from './usePreferences'
 import { getXtermTheme } from '../theme'
 import '@xterm/xterm/css/xterm.css'
@@ -11,17 +10,29 @@ import '@xterm/xterm/css/xterm.css'
 let nextConnId = 0
 
 // Upload a file via guppi's upload API and insert the path into the terminal
-async function uploadFile(file: File, ws: WebSocket | null): Promise<void> {
+export async function uploadFile(file: File, ws: WebSocket | null): Promise<void> {
   const form = new FormData()
   form.append('file', file)
   try {
     const res = await fetch('/api/upload', { method: 'POST', body: form })
-    const data = await res.json()
-    if (data.path && ws && ws.readyState === WebSocket.OPEN) {
-      const text = (file.type.startsWith('image/') ? data.path : '"' + data.path + '"') + ' '
-      ws.send(new TextEncoder().encode(text))
+    if (!res.ok) {
+      console.error('GUPPI UPLOAD: HTTP', res.status, res.statusText)
+      return
     }
-  } catch {}
+    const data = await res.json()
+    if (!data.path) {
+      console.error('GUPPI UPLOAD: no path in response', data)
+      return
+    }
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      console.warn('GUPPI UPLOAD: WS not open, cannot send path to terminal')
+      return
+    }
+    const text = (file.type.startsWith('image/') ? data.path : '"' + data.path + '"') + ' '
+    ws.send(new TextEncoder().encode(text))
+  } catch (err) {
+    console.error('GUPPI UPLOAD: network error', err)
+  }
 }
 
 // Pending clipboard text to write on the next user interaction.
@@ -87,18 +98,6 @@ function requestClipboardPermission(): void {
   navigator.permissions?.query({ name: 'clipboard-write' as PermissionName }).catch(() => {})
 }
 
-// Custom clipboard provider that uses the fallback copy for OSC 52 writes
-const clipboardProvider: IClipboardProvider = {
-  readText(selection: ClipboardSelectionType): Promise<string> {
-    if (selection !== 'c') return Promise.resolve('')
-    return navigator.clipboard?.readText?.() ?? Promise.resolve('')
-  },
-  writeText(selection: ClipboardSelectionType, text: string): Promise<void> {
-    if (selection !== 'c') return Promise.resolve()
-    return copyToClipboard(text)
-  },
-}
-
 export function useTerminal(sessionName: string, hostId?: string) {
   const termRef = useRef<Terminal | null>(null)
   const fitAddonRef = useRef<FitAddon | null>(null)
@@ -155,7 +154,6 @@ export function useTerminal(sessionName: string, hostId?: string) {
     const fitAddon = new FitAddon()
     term.loadAddon(fitAddon)
     term.loadAddon(new WebLinksAddon())
-    term.loadAddon(new ClipboardAddon(undefined, clipboardProvider))
 
     termRef.current = term
     fitAddonRef.current = fitAddon
@@ -181,7 +179,18 @@ export function useTerminal(sessionName: string, hostId?: string) {
             key === 'l' || key === ',' || key === '\\' || key === ' ')) {
           return false
         }
+        // Let Ctrl+Arrows pass through for tab navigation
+        if (key === 'arrowright' || key === 'arrowleft' || key === 'arrowup' || key === 'arrowdown') {
+          return false
+        }
         if (e.shiftKey && (key === '/' || key === '?')) {
+          return false
+        }
+      }
+      // Let Alt+1..9 pass through for direct tab access
+      if (e.type === 'keydown' && e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
+        const key = e.key.toLowerCase()
+        if (key >= '1' && key <= '9') {
           return false
         }
       }
@@ -239,16 +248,26 @@ export function useTerminal(sessionName: string, hostId?: string) {
     container.addEventListener('keydown', onShiftEnter, true)
     ;(term as any).__shiftEnterHandler = onShiftEnter
 
-    // Multi-line paste + image paste: intercept paste at document level
+    // Image paste: intercept paste at document level only when clipboard
+    // contains an image (no text). Text paste is left to xterm.js's built-in
+    // handler, which works reliably across all platforms.
     const onDocPaste = (e: ClipboardEvent) => {
       if (!container.contains(e.target as Node)) return
-      const ws = wsRef.current
-      if (!ws || ws.readyState !== WebSocket.OPEN) return
 
+      // If clipboard has text, let xterm.js handle it natively
+      const text = e.clipboardData?.getData('text/plain')
+      if (text) return
+
+      // No text — must be an image. Handle it ourselves.
       e.preventDefault()
       e.stopImmediatePropagation()
 
-      // Try navigator.clipboard API first (handles images on Linux)
+      const ws = wsRef.current
+      if (!ws || ws.readyState !== WebSocket.OPEN) return
+
+      // No text in clipboard — try image paste
+      // On this platform, clipboardData.items may be empty for images.
+      // Try navigator.clipboard.read() first (reads all clipboard content).
       if (navigator.clipboard?.read) {
         navigator.clipboard.read().then(async (clipItems) => {
           for (const ci of clipItems) {
@@ -257,47 +276,35 @@ export function useTerminal(sessionName: string, hostId?: string) {
                 const blob = await ci.getType(type)
                 const ext = type.split('/')[1] || 'png'
                 const file = new File([blob], `clipboard-${Date.now()}.${ext}`, { type })
-                const form = new FormData(); form.append('file', file)
-                const res = await fetch('/api/upload', { method: 'POST', body: form })
-                const data = await res.json()
-                if (data.path && ws.readyState === WebSocket.OPEN) {
-                  ws.send(new TextEncoder().encode(data.path + ' '))
-                }
+                uploadFile(file, wsRef.current)
                 return
               }
             }
           }
-        }).catch(() => {})
+          console.warn('GUPPI PASTE: clipboard.read() found no images')
+        }).catch((err) => {
+          console.error('GUPPI PASTE: clipboard.read() failed', err)
+          // Fall through to clipboardData.items
+          tryClipboardDataItems()
+        })
+      } else {
+        tryClipboardDataItems()
       }
 
-      // Fallback: check clipboardData items (works for Ctrl+C/V images on Windows/Mac)
-      const items = e.clipboardData?.items
-      if (items) {
-        for (let i = 0; i < items.length; i++) {
-          const item = items[i]
-          if (item.type.startsWith('image/')) {
-            const file = item.getAsFile()
-            if (file) {
-              const ext = file.type.split('/')[1] || 'png'
-              const renamed = new File([file], `clipboard-${Date.now()}.${ext}`, { type: file.type })
-              const form = new FormData(); form.append('file', renamed)
-              fetch('/api/upload', { method: 'POST', body: form })
-                .then(r => r.json())
-                .then(data => {
-                  if (data.path && ws.readyState === WebSocket.OPEN) {
-                    ws.send(new TextEncoder().encode(data.path + ' '))
-                  }
-                }).catch(() => {})
-              return
+      function tryClipboardDataItems() {
+        const items = e.clipboardData?.items
+        if (items) {
+          for (let i = 0; i < items.length; i++) {
+            const item = items[i]
+            if (item.type.startsWith('image/')) {
+              const file = item.getAsFile()
+              if (file) {
+                uploadFile(file, wsRef.current)
+              }
             }
           }
         }
       }
-
-      // Paste as text (with newline replacement for multi-line)
-      const text = e.clipboardData?.getData('text/plain')
-      if (!text) return
-      ws.send(new TextEncoder().encode(text.replace(/\r?\n/g, '\x1b[13;2u')))
     }
     document.addEventListener('paste', onDocPaste, true)
     ;(term as any).__docPasteHandler = onDocPaste

@@ -1,73 +1,215 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 
-interface NotionTask {
+// ─── Types ────────────────────────────────────────────────
+interface NotionRawResult {
+  results: Array<{ id: string; properties: Record<string, any> }>
+  next_cursor: string | null
+}
+
+interface EnrichedTask {
   id: string
   task_id: string
   title: string
   status: string
-  deadline: string
+  planStart: string       // YYYY-MM-DD or ''
+  planEnd: string         // YYYY-MM-DD or '' (empty = single day)
+  urgency: string         // Alta | Media | Baja | ''
+  difficulty: string      // Alta | Media | Baja | ''
+  difficultyVal: number   // 3=Alta, 2=Media, 1=Baja, 0=none
+  estimatedHours: number  // 0 = not set
 }
 
-interface NotionResult {
-  results: Array<{
-    id: string
-    properties: Record<string, any>
-  }>
+interface DayGroup {
+  label: string
+  date: string           // YYYY-MM-DD for sorting; '' for no-date bucket
+  tasks: EnrichedTask[]
 }
 
+// ─── Helpers ──────────────────────────────────────────────
+const URGENCY: Record<string, { color: string; bg: string; label: string; order: number }> = {
+  Alta:  { color: '#f85149', bg: 'rgba(248,81,73,0.12)', label: 'Alta',  order: 0 },
+  Media: { color: '#d29922', bg: 'rgba(210,153,34,0.12)', label: 'Media', order: 1 },
+  Baja:  { color: '#8b949e', bg: 'rgba(139,148,158,0.1)', label: 'Baja',  order: 2 },
+}
+
+const DIFF_VAL: Record<string, number> = { Alta: 3, Media: 2, Baja: 1 }
+
+function todayStr(): string {
+  // Use local date (not UTC) to match Notion's timezone-less dates
+  const now = new Date()
+  const y = now.getFullYear()
+  const m = String(now.getMonth() + 1).padStart(2, '0')
+  const d = String(now.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
+function addDays(dateStr: string, n: number): string {
+  // Pure string-based date arithmetic — avoids UTC vs local timezone issues
+  const [y, m, d] = dateStr.split('-').map(Number)
+  const date = new Date(y, m - 1, d)
+  date.setDate(date.getDate() + n)
+  const ny = date.getFullYear()
+  const nm = String(date.getMonth() + 1).padStart(2, '0')
+  const nd = String(date.getDate()).padStart(2, '0')
+  return `${ny}-${nm}-${nd}`
+}
+
+function daysBetween(a: string, b: string): number {
+  // Pure string-based — avoids timezone issues
+  const [ay, am, ad] = a.split('-').map(Number)
+  const [by, bm, bd] = b.split('-').map(Number)
+  const da = new Date(ay, am - 1, ad)
+  const db = new Date(by, bm - 1, bd)
+  return Math.round((db.getTime() - da.getTime()) / 86400000)
+}
+
+function dayLabel(dateStr: string): string {
+  const today = todayStr()
+  if (dateStr === today) return 'Hoy'
+  if (dateStr === addDays(today, 1)) return 'Mañana'
+  // Show weekday + date
+  const d = new Date(dateStr + 'T00:00:00')
+  const days = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb']
+  const months = ['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic']
+  return `${days[d.getDay()]} ${d.getDate()} ${months[d.getMonth()]}`
+}
+
+// ─── Component ────────────────────────────────────────────
 export function NotionTasks() {
-  const [tasks, setTasks] = useState<NotionTask[]>([])
   const [loading, setLoading] = useState(true)
   const [starting, setStarting] = useState<string | null>(null)
-
-  useEffect(() => {
-    fetchTasks()
-  }, [])
+  const [rawTasks, setRawTasks] = useState<EnrichedTask[]>([])
+  const [error, setError] = useState<string | null>(null)
 
   const fetchTasks = async () => {
     setLoading(true)
+    setError(null)
     try {
-      const res = await fetch('/api/notion/tasks?page_size=50')
-      if (!res.ok) throw new Error('Not authorized')
-      const data: NotionResult = await res.json()
-      const mapped: NotionTask[] = (data.results || []).map(page => {
+      const res = await fetch('/api/notion/tasks?page_size=100')
+      if (!res.ok) throw new Error(res.status === 401 ? 'Not authenticated' : 'API error')
+      const data: NotionRawResult = await res.json()
+      const mapped: EnrichedTask[] = (data.results || []).map(page => {
         const props = page.properties
-        const findTitle = () => {
-          for (const k in props) {
-            const p = props[k]
-            if (p.type === 'title') return p.title?.[0]?.plain_text || ''
-          }
-          return ''
+
+        // Title
+        let title = ''
+        for (const k in props) {
+          const p = props[k]
+          if (p?.type === 'title' && p.title?.length) { title = p.title[0].plain_text; break }
         }
-        const findProp = (type: string) => {
-          for (const k in props) {
-            const p = props[k]
-            if (p.type === type) return p[type]
-          }
-          return null
-        }
-        const findID = () => {
-          const uid = props.ID?.unique_id
-          return uid?.prefix && uid?.number ? `${uid.prefix}-${uid.number}` : page.id.slice(0, 8)
-        }
-        const statusProp = findProp('status') || findProp('select')
-        return {
-          id: page.id,
-          task_id: findID(),
-          title: findTitle(),
-          status: statusProp?.name || '',
-          deadline: props['Fecha límite']?.date?.start || '',
-        }
+
+        // ID
+        const uid = props.ID?.unique_id
+        const task_id = uid?.prefix && uid?.number ? `${uid.prefix}-${uid.number}` : page.id.slice(0, 8)
+
+        // Status
+        const st = props.Estado?.status
+        const status = st?.name || ''
+
+        // Planificación (date range)
+        const planDate = props.Planificación?.date
+        const planStart = planDate?.start || ''
+        const planEnd = planDate?.end || ''  // empty = single day
+
+        // Urgencia
+        const ur = props.Urgencia?.select
+        const urgency = ur?.name || ''
+
+        // Dificultad
+        const df = props.Dificultad?.select
+        const difficulty = df?.name || ''
+        const difficultyVal = DIFF_VAL[difficulty] || 0
+
+        // Estimación
+        const estimatedHours = props['Estimación (h)']?.number || 0
+
+        return { id: page.id, task_id, title, status, planStart, planEnd, urgency, difficulty, difficultyVal, estimatedHours }
       })
-      setTasks(mapped)
-    } catch {
-      setTasks([])
+      setRawTasks(mapped)
+      console.log('[NotionTasks] received', mapped.length, 'tasks, first 3 planStarts:', mapped.slice(0,3).map(t => t.planStart), 'today tasks:', mapped.filter(t => t.planStart === '2026-06-01' || (t.planStart <= '2026-06-01' && t.planEnd >= '2026-06-01')).map(t => t.task_id))
+    } catch (e: any) {
+      setError(e.message || 'Error loading tasks')
+      setRawTasks([])
     } finally {
       setLoading(false)
     }
   }
 
-  const startSession = async (task: NotionTask) => {
+  useEffect(() => { fetchTasks() }, [])
+
+  // ─── Build day groups ─────────────────────────────────
+  const dayGroups = useMemo<DayGroup[]>(() => {
+    const today = todayStr()
+    const groups: DayGroup[] = []
+    const seen = new Map<string, Set<string>>() // groupLabel -> set of task ids (dedup)
+
+    for (const task of rawTasks) {
+      const start = task.planStart
+      const end = task.planEnd || start // if no end, treat as single day
+
+      if (!start) {
+        // No planning date — put in "Sin fecha" bucket
+        const label = 'Sin fecha'
+        let group = groups.find(g => g.label === label)
+        if (!group) { group = { label, date: '', tasks: [] }; groups.push(group) }
+        if (!seen.get(label)) seen.set(label, new Set())
+        if (!seen.get(label)!.has(task.id)) {
+          seen.get(label)!.add(task.id)
+          group.tasks.push(task)
+        }
+        continue
+      }
+
+      // Expand date range: show task once per day it spans
+      const spanDays = daysBetween(start, end) + 1 // inclusive
+      const perDayDifficulty = spanDays > 1 && task.difficultyVal > 0
+        ? Math.ceil(task.difficultyVal / spanDays)
+        : task.difficultyVal
+
+      for (let d = 0; d < spanDays; d++) {
+        const date = addDays(start, d)
+        // Skip past days (before today)
+        if (date < today) continue
+
+        const label = dayLabel(date)
+        let group = groups.find(g => g.date === date)
+        if (!group) { group = { label, date, tasks: [] }; groups.push(group) }
+
+        if (!seen.get(date)) seen.set(date, new Set())
+        if (!seen.get(date)!.has(task.id)) {
+          seen.get(date)!.add(task.id)
+          // Clone with per-day difficulty for multi-day tasks
+          group.tasks.push(spanDays > 1 ? { ...task, difficultyVal: perDayDifficulty } : task)
+        }
+      }
+    }
+
+    // Sort within each group by urgency (Alta > Media > Baja > none)
+    for (const g of groups) {
+      g.tasks.sort((a, b) => {
+        const ua = URGENCY[a.urgency]?.order ?? 3
+        const ub = URGENCY[b.urgency]?.order ?? 3
+        return ua - ub
+      })
+    }
+
+    // Sort groups: today first, then tomorrow, then by date, then sin fecha last
+    groups.sort((a, b) => {
+      if (a.label === 'Sin fecha') return 1
+      if (b.label === 'Sin fecha') return -1
+      if (a.label === 'Hoy') return -1
+      if (b.label === 'Hoy') return 1
+      if (a.label === 'Mañana') return -1
+      if (b.label === 'Mañana') return 1
+      return a.date.localeCompare(b.date)
+    })
+
+    return groups
+  }, [rawTasks])
+  console.log('[NotionTasks] dayGroups:', dayGroups.map(g => `${g.label}: ${g.tasks.length} tasks (${g.tasks.map(t => t.task_id).join(', ')})`))
+
+  // ─── Start session ────────────────────────────────────
+  const startSession = async (task: EnrichedTask) => {
     setStarting(task.id)
     try {
       const res = await fetch('/api/session/start', {
@@ -76,51 +218,142 @@ export function NotionTasks() {
         body: JSON.stringify({ task_id: task.task_id, title: task.title }),
       })
       if (res.ok) {
-        const data = await res.json()
-        // Navigate to the new session in split view
-        window.location.href = `/split`
+        window.location.href = '/split'
       }
     } catch {}
     setStarting(null)
   }
 
+  // ─── Difficulty label with day-split indicator ─────────
+  const diffLabel = (task: EnrichedTask): string => {
+    if (!task.difficulty) return ''
+    if (!task.planStart) return task.difficulty
+
+    const start = task.planStart
+    const end = task.planEnd || start
+    const span = daysBetween(start, end) + 1
+    if (span <= 1) return task.difficulty
+
+    // Per-day value
+    const perDay = Math.ceil(task.difficultyVal / span)
+    const perDayName = Object.entries(DIFF_VAL).find(([,v]) => v === perDay)?.[0] || `~${perDay}`
+    return `${task.difficulty} \u2192 ${perDayName}/d\u00eda`
+  }
+
+  // ─── Render ───────────────────────────────────────────
   return (
-    <div className="flex-1 p-6 overflow-y-auto font-mono text-sm font-bold">
-      <div style={{ display:'flex', alignItems:'center', gap:12, marginBottom:20 }}>
+    <div className="flex-1 p-6 overflow-y-auto" style={{ fontFamily: "'JetBrains Mono','Fira Code',Menlo,Monaco,monospace", fontSize: 12 }}>
+      {/* Header */}
+      <div style={{ display:'flex', alignItems:'center', gap:12, marginBottom:16 }}>
         <h2 style={{ fontSize:18, fontWeight:700, color:'var(--foreground)' }}>Tasks</h2>
         <button onClick={fetchTasks} style={btnStyle}>Refresh</button>
       </div>
 
       {loading ? (
         <div style={{ color:'var(--muted-foreground)', padding:20 }}>Loading...</div>
-      ) : tasks.length === 0 ? (
+      ) : error ? (
+        <div style={{ color:'var(--destructive)', padding:20 }}>{error}</div>
+      ) : dayGroups.length === 0 ? (
         <div style={{ color:'var(--muted-foreground)', padding:20 }}>No pending tasks</div>
       ) : (
-        <div style={{ display:'flex', flexDirection:'column', gap:4 }}>
-          {tasks.map(task => (
-            <div key={task.id} style={cardStyle}>
-              <div style={{ flex:1, minWidth:0 }}>
-                <div style={{ display:'flex', alignItems:'center', gap:8 }}>
-                  <span style={{ fontSize:11, color:'#58a6ff', fontWeight:600, whiteSpace:'nowrap' }}>{task.task_id}</span>
-                  <span style={{ fontSize:12, color:'var(--foreground)', whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>{task.title}</span>
-                </div>
-                <div style={{ display:'flex', gap:12, marginTop:4, fontSize:11, color:'var(--muted-foreground)' }}>
-                  <span>{task.status}</span>
-                  {task.deadline && <span>Due: {task.deadline}</span>}
-                </div>
+        <div style={{ display:'flex', flexDirection:'column', gap:16 }}>
+          {dayGroups.map(group => (
+            <div key={group.date || group.label}>
+              {/* Day header */}
+              <div style={{
+                fontSize: 13, fontWeight: 700, color: 'var(--muted-foreground)',
+                padding: '4px 0', marginBottom: 6,
+                borderBottom: '1px solid var(--border)',
+              }}>
+                {group.label}
+                <span style={{ marginLeft: 8, fontWeight: 400, fontSize: 11, color: 'var(--muted-foreground)' }}>
+                  {group.tasks.length} {group.tasks.length === 1 ? 'tarea' : 'tareas'}
+                  {' \u00B7 '}
+                  {group.tasks.reduce((s, t) => s + t.estimatedHours, 0)}h est.
+                </span>
               </div>
-              <button
-                onClick={() => startSession(task)}
-                disabled={starting === task.id}
-                style={{
-                  ...btnStyle,
-                  background: starting === task.id ? 'var(--muted)' : '#1f6feb',
-                  color: '#fff',
-                  whiteSpace:'nowrap',
-                }}
-              >
-                {starting === task.id ? 'Starting...' : '\u2192 Session'}
-              </button>
+
+              {/* Tasks in this day */}
+              <div style={{ display:'flex', flexDirection:'column', gap:3 }}>
+                {group.tasks.map(task => {
+                  const ug = URGENCY[task.urgency]
+                  return (
+                    <div key={`${task.id}-${group.date}`} style={cardStyle}>
+                      {/* Urgency color strip */}
+                      {ug && (
+                        <div style={{
+                          width: 3, borderRadius: '2px 0 0 2px', flexShrink: 0,
+                          background: ug.color, margin: '-10px 0 -10px -14px',
+                        }} />
+                      )}
+
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        {/* First row: ID + title */}
+                        <div style={{ display:'flex', alignItems:'center', gap:6 }}>
+                          <span style={{ fontSize:11, color:'var(--primary)', fontWeight:600, whiteSpace:'nowrap' }}>
+                            {task.task_id}
+                          </span>
+                          <span style={{
+                            fontSize:12, color:'var(--foreground)', fontWeight:600,
+                            whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis',
+                          }}>
+                            {task.title}
+                          </span>
+                        </div>
+
+                        {/* Second row: badges */}
+                        <div style={{ display:'flex', gap:8, marginTop:4, alignItems:'center', flexWrap:'wrap' }}>
+                          {/* Status */}
+                          <span style={badgeStyle}>{task.status}</span>
+
+                          {/* Urgency badge */}
+                          {ug && (
+                            <span style={{ ...badgeStyle, color: ug.color, background: ug.bg }}>
+                              {ug.label}
+                            </span>
+                          )}
+
+                          {/* Estimated hours */}
+                          {task.estimatedHours > 0 && (
+                            <span style={{ ...badgeStyle, color:'var(--warning)', background:'color-mix(in oklch, var(--warning) 12%, transparent)' }}>
+                              {task.estimatedHours}h
+                            </span>
+                          )}
+
+                          {/* Difficulty */}
+                          {task.difficulty && (
+                            <span style={{ ...badgeStyle, color:'var(--muted-foreground)' }}
+                              title={diffLabel(task)}>
+                              {diffLabel(task)}
+                            </span>
+                          )}
+
+                          {/* Multi-day span indicator */}
+                          {task.planStart && task.planEnd && task.planEnd !== task.planStart && (
+                            <span style={{ fontSize:10, color:'var(--muted-foreground)' }}>
+                              {daysBetween(task.planStart, task.planEnd) + 1}d
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Start session button */}
+                      <button
+                        onClick={() => startSession(task)}
+                        disabled={starting === task.id}
+                        style={{
+                          ...actionBtn,
+                          background: starting === task.id ? 'var(--muted)' : 'var(--primary)',
+                          color: 'var(--primary-foreground)',
+                          opacity: starting === task.id ? 0.6 : 1,
+                        }}
+                      >
+                        {starting === task.id ? '\u2026' : '\u2192'}
+                      </button>
+                    </div>
+                  )
+                })}
+              </div>
             </div>
           ))}
         </div>
@@ -130,12 +363,24 @@ export function NotionTasks() {
 }
 
 const cardStyle: React.CSSProperties = {
-  display:'flex', alignItems:'center', gap:12, padding:'10px 14px',
+  display:'flex', alignItems:'center', gap:10, padding:'8px 12px',
   background:'var(--card)', border:'1px solid var(--border)', borderRadius:6,
+  overflow:'hidden',
+}
+
+const badgeStyle: React.CSSProperties = {
+  fontSize:10, fontWeight:600, padding:'1px 6px',
+  borderRadius:3, whiteSpace:'nowrap',
+  background:'var(--secondary)', color:'var(--muted-foreground)',
 }
 
 const btnStyle: React.CSSProperties = {
   padding:'6px 12px', borderRadius:4, cursor:'pointer', fontSize:12,
-  border:'1px solid var(--border)', background:'var(--card)',
+  border:'1px solid var(--border)', background:'var(--secondary)',
   color:'var(--foreground)',
+}
+
+const actionBtn: React.CSSProperties = {
+  padding:'4px 8px', borderRadius:4, cursor:'pointer', fontSize:12,
+  border:'none', whiteSpace:'nowrap', fontWeight:600,
 }

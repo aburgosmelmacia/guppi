@@ -28,7 +28,11 @@ function getShortcuts(quickSwitcherKey: string): ShortcutItem[] {
 
     { keys: [`${mod}+\\`], label: 'Toggle sidebar' },
 
-    { section: 'Terminal' },
+    { section: 'Tabs (Split View)' },
+    { keys: [`${mod}+Tab`, `${mod}+→`], label: 'Next tab' },
+    { keys: [`${mod}+Shift+Tab`, `${mod}+←`], label: 'Previous tab' },
+    { keys: [`Alt+1..9`], label: 'Jump to tab by position' },
+    { keys: [`${mod}+W`], label: 'Close current tab' },
     { keys: [`${mod}+Shift+F`], label: 'Toggle fullscreen' },
     { keys: ['Esc'], label: 'Exit fullscreen' },
 

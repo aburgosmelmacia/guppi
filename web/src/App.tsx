@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useRef } from 'react'
 import { Sidebar } from './components/Sidebar'
 import { Terminal } from './components/Terminal'
 import { Overview } from './components/Overview'
-import { SplitView } from './components/SplitView'
+import { TabbedView } from './components/TabbedView'
 import { NotionTasks } from './components/NotionTasks'
 import { QuickSwitcher } from './components/QuickSwitcher'
 import { NewSessionModal } from './components/NewSessionModal'
@@ -464,10 +464,12 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
           {currentView === 'tasks' ? (
             <NotionTasks />
           ) : currentView === 'split' ? (
-            <SplitView
+            <TabbedView
               sessions={sessions}
-              onSessionSelect={handleSessionSelect}
               onNavigateSplit={() => navigateTo(null)}
+              getSessionEvents={getSessionEvents}
+              getSessionActivity={getSessionActivity}
+              sessionNeedsAttention={sessionNeedsAttention}
             />
           ) : currentView === 'setup' ? (
             <Setup onComplete={() => navigateTo(null)} />

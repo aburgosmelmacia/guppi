@@ -3,10 +3,7 @@ package ws
 import (
 	"encoding/json"
 	"net/http"
-	"os/exec"
 	"strconv"
-	"strings"
-	"time"
 
 	"github.com/gorilla/websocket"
 	"github.com/sirupsen/logrus"
@@ -26,22 +23,6 @@ func NewPTYTerminalHandler(tmuxPath string, activityTracker *activity.Tracker) *
 	return &PTYTerminalHandler{
 		tmuxPath:        tmuxPath,
 		activityTracker: activityTracker,
-	}
-}
-
-// trimHistory clears the scrollback for the target pane and temporarily
-// sets history-limit to 0 so the attach-session only sends the visible screen.
-func (h *PTYTerminalHandler) trimHistory(target string) string {
-	orig, _ := exec.Command(h.tmuxPath, "show-option", "-gv", "-t", target, "history-limit").Output()
-	exec.Command(h.tmuxPath, "set-option", "-t", target, "history-limit", "0").Run()
-	exec.Command(h.tmuxPath, "clear-history", "-t", target).Run()
-	return strings.TrimSpace(string(orig))
-}
-
-// restoreHistoryLimit restores the original history-limit for the target.
-func (h *PTYTerminalHandler) restoreHistoryLimit(target, limit string) {
-	if limit != "" && limit != "0" {
-		exec.Command(h.tmuxPath, "set-option", "-t", target, "history-limit", limit).Run()
 	}
 }
 
@@ -87,10 +68,7 @@ func (h *PTYTerminalHandler) HandleSession(w http.ResponseWriter, r *http.Reques
 	log := logrus.WithField("session", target)
 	log.Info("session ws client connected")
 
-	// Step 1: Trim history so tmux doesn't re-send thousands of old lines.
-	origLimit := h.trimHistory(target)
-
-	// Step 2: Spawn tmux attach in a PTY
+	// Spawn tmux attach in a PTY
 	ptySess, err := tmux.NewPTYSession(h.tmuxPath, target, uint16(cols), uint16(rows))
 	if err != nil {
 		log.WithError(err).Error("failed to start PTY session")
@@ -99,22 +77,11 @@ func (h *PTYTerminalHandler) HandleSession(w http.ResponseWriter, r *http.Reques
 	}
 	defer ptySess.Close()
 
-	// Step 3: Restore history limit after the initial screen draw settles
-	go func() {
-		time.Sleep(2 * time.Second)
-		h.restoreHistoryLimit(target, origLimit)
-	}()
-
-	// Step 4: Discard the first 1.5s of PTY output (the initial screen re-draw
-	// from attach). Only forward output after the settle period.
-	settleTimer := time.NewTimer(1500 * time.Millisecond)
-	settled := make(chan struct{})
-	go func() {
-		<-settleTimer.C
-		close(settled)
-	}()
-
 	// Read goroutine: PTY → WebSocket (binary messages)
+	// Forward everything immediately — no settle period discard.
+	// The initial screen draw from attach-session is the content the user needs
+	// to see; discarding it left the browser terminal blank until a resize event
+	// forced SIGWINCH and a redraw.
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -126,12 +93,6 @@ func (h *PTYTerminalHandler) HandleSession(w http.ResponseWriter, r *http.Reques
 			}
 			if h.activityTracker != nil {
 				h.activityTracker.Record(sessionName, n)
-			}
-			// During settle period, read but don't forward
-			select {
-			case <-settled:
-			default:
-				continue
 			}
 			if err := conn.WriteMessage(websocket.BinaryMessage, buf[:n]); err != nil {
 				return

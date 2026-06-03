@@ -101,6 +101,25 @@ func DetectPrompt(content string) PromptResult {
 		}
 	}
 
+	// 6. Pi/codex TUI checkerboard pattern — task list with checkboxes (☐/✓)
+	//    followed by a separator line (⏤ or ─ repeated), then a status bar.
+	//    This indicates the agent is waiting for user input.
+	tasklistLine := regexp.MustCompile(`^[\s]*[☐✓✔✗✘]\s+`)
+	dashSeparator := regexp.MustCompile(`^[⏤─]+$`)
+	hasTasklist := false
+	hasSeparator := false
+	for _, line := range tail {
+		if tasklistLine.MatchString(line) {
+			hasTasklist = true
+		}
+		if dashSeparator.MatchString(strings.TrimSpace(line)) {
+			hasSeparator = true
+		}
+	}
+	if hasTasklist && hasSeparator {
+		return PromptResult{IsPrompt: true, Message: "TUI prompt detected"}
+	}
+
 	return PromptResult{}
 }
 

@@ -750,19 +750,50 @@ Tus objetivos:
 				if dbID == "" {
 					dbID = "8be299c1-8910-41f0-90a2-c7de07f60218"
 				}
-				pageSize := r.URL.Query().Get("page_size")
-				if pageSize == "" {
-					pageSize = "50"
+				pageSizeStr := r.URL.Query().Get("page_size")
+				if pageSizeStr == "" {
+					pageSizeStr = "100"
+				}
+				pageSize, _ := strconv.Atoi(pageSizeStr)
+				if pageSize <= 0 {
+					pageSize = 100
 				}
 
-				filterJSON := `{\"or\":[` +
-					`{\"property\":\"Estado\",\"status\":{\"equals\":\"No empezado\"}},` +
-					`{\"property\":\"Estado\",\"status\":{\"equals\":\"En curso\"}},` +
-					`{\"property\":\"Estado\",\"select\":{\"equals\":\"Pendiente\"}}` +
-					`]}`
+				personID := r.URL.Query().Get("person_id")
+				if personID == "" {
+					personID = "8acc5918-3e63-400c-8925-70f8f2753aa4" // Alberto Burgos Plaza
+				}
 
-				bodyStr := fmt.Sprintf(`{\"page_size\":%s,\"filter\":%s,\"sorts\":[{\"property\":\"Fecha límite\",\"direction\":\"ascending\"}]}`, pageSize, filterJSON)
+				// Use proper JSON construction to avoid escaping issues
+				// Filter: my tasks that are active/pending, sorted by planificación + urgency
+				filterBody := map[string]interface{}{
+					"page_size": pageSize,
+					"filter": map[string]interface{}{
+						"and": []map[string]interface{}{
+							{
+								"or": []map[string]interface{}{
+									{"property": "Estado", "status": map[string]interface{}{"equals": "No iniciada"}},
+									{"property": "Estado", "status": map[string]interface{}{"equals": "En progreso"}},
+									{"property": "Estado", "status": map[string]interface{}{"equals": "En revisión"}},
+									{"property": "Estado", "status": map[string]interface{}{"equals": "En espera"}},
+									{"property": "Estado", "status": map[string]interface{}{"equals": "En pausa"}},
+								},
+							},
+							{"property": "Responsables", "people": map[string]interface{}{"contains": personID}},
+						},
+					},
+					"sorts": []map[string]interface{}{
+						{"property": "Planificación", "direction": "ascending"},
+					},
+				}
+				filterBytes, err := json.Marshal(filterBody)
+				if err != nil {
+					http.Error(w, "failed to build query", http.StatusInternalServerError)
+					return
+				}
+				bodyStr := string(filterBytes)
 
+				// Fetch from Notion with page_size=100 (covers all Alberto's pending tasks)
 				nreq, _ := http.NewRequest("POST", "https://api.notion.com/v1/databases/"+dbID+"/query", strings.NewReader(bodyStr))
 				nreq.Header.Set("Authorization", "Bearer "+opts.NotionToken)
 				nreq.Header.Set("Notion-Version", "2022-06-28")
@@ -775,8 +806,22 @@ Tus objetivos:
 				}
 				defer resp.Body.Close()
 
+				// Read and log the response for debugging
+				bodyBytes, err := io.ReadAll(resp.Body)
+				if err != nil {
+					http.Error(w, "failed to read notion response", http.StatusBadGateway)
+					return
+				}
+
+				// Count results for logging
+				var page struct {
+					Results []json.RawMessage `json:"results"`
+				}
+				json.Unmarshal(bodyBytes, &page)
+				logrus.WithField("count", len(page.Results)).Info("notion tasks returned")
+
 				w.Header().Set("Content-Type", "application/json")
-				io.Copy(w, resp.Body)
+				w.Write(bodyBytes)
 			})
 
 			// Pairing code generation (for the hub to generate codes)
@@ -870,6 +915,9 @@ Tus objetivos:
 		} else {
 			f.Close()
 		}
+		// Prevent aggressive caching: assets are content-hashed, index.html
+		// should always be fresh so it picks up the latest hashed bundles.
+		w.Header().Set("Cache-Control", "no-cache, must-revalidate")
 		fileServer.ServeHTTP(w, r)
 	})
 
