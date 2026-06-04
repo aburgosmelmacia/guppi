@@ -248,6 +248,28 @@ func Run(ctx context.Context, opts *Options) error {
 			w.WriteHeader(http.StatusNoContent)
 		})
 
+		// Capture pane content for context panel
+		r.Get("/session/capture", func(w http.ResponseWriter, r *http.Request) {
+			name := r.URL.Query().Get("name")
+			lines := r.URL.Query().Get("lines")
+			if name == "" {
+				http.Error(w, "name is required", http.StatusBadRequest)
+				return
+			}
+			n, _ := strconv.Atoi(lines)
+			if n <= 0 || n > 200 {
+				n = 40
+			}
+			content, err := opts.Client.CapturePaneLines(name, n)
+			if err != nil {
+				w.Header().Set("Content-Type", "application/json")
+				json.NewEncoder(w).Encode(map[string]string{"content": "", "error": err.Error()})
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(map[string]string{"content": content})
+		})
+
 		// Protected API routes
 		r.Group(func(r chi.Router) {
 			if opts.AuthEnabled {

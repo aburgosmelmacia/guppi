@@ -42,6 +42,24 @@ export function FullscreenView({
 
   const currentTab = tabs[currentIdx]
   const sessionName = currentTab?.sessionName || ''
+  const [context, setContext] = useState<string>('')
+
+  // ─── Fetch session context (recent pane content) ─────
+  useEffect(() => {
+    if (!sessionName) { setContext(''); return }
+    let cancelled = false
+    const fetchContext = async () => {
+      try {
+        const res = await fetch(`/api/session/capture?name=${encodeURIComponent(sessionName)}&lines=40`)
+        if (!res.ok || cancelled) return
+        const data = await res.json()
+        if (!cancelled) setContext(data.content || '')
+      } catch {}
+    }
+    fetchContext()
+    const iv = setInterval(fetchContext, 5000)
+    return () => { cancelled = true; clearInterval(iv) }
+  }, [sessionName])
 
   // ─── Connect terminal ─────────────────────────────────
   useEffect(() => {
@@ -234,13 +252,44 @@ export function FullscreenView({
 
   // ─── Render ───────────────────────────────────────────
   return (
-    <div className="flex-1 flex flex-col items-center" style={{ background: 'var(--background)', overflow: 'hidden' }}>
-      {/* Terminal area — centered, 60% width, full height */}
-      <div ref={containerRef} style={{
-        width: '60%', maxWidth: 900, minWidth: 400,
-        flex: 1, minHeight: 0, padding: 2,
-        overflow: 'hidden',
-      }} />
+    <div className="flex-1 flex flex-col" style={{ background: 'var(--background)', overflow: 'hidden' }}>
+      {/* Two-panel content */}
+      <div className="flex-1 flex items-stretch" style={{ minHeight: 0, overflow: 'hidden' }}>
+        {/* Left panel: context / recent activity */}
+        <div style={{
+          width: '40%', minWidth: 200, maxWidth: 500,
+          display: 'flex', flexDirection: 'column',
+          borderRight: '1px solid var(--border)',
+          background: 'var(--card)',
+          overflow: 'hidden',
+        }}>
+          {/* Header */}
+          <div style={{
+            padding: '6px 10px', fontSize: 11, fontWeight: 600,
+            color: 'var(--muted-foreground)', borderBottom: '1px solid var(--border)',
+            display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0,
+          }}>
+            <span>{currentTab?.name || sessionName}</span>
+            {currentTab?.needsAttention && (
+              <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--warning)',
+                animation: 'pulse 1.5s ease-in-out infinite' }} />
+            )}
+          </div>
+          {/* Context content */}
+          <div style={{
+            flex: 1, overflow: 'auto', padding: '6px 10px',
+            fontSize: 10, fontFamily: "'JetBrains Mono','Fira Code',Menlo,Monaco,monospace",
+            color: 'var(--foreground)', whiteSpace: 'pre-wrap', lineHeight: 1.5,
+          }}>
+            {context || 'Loading...'}
+          </div>
+        </div>
+
+        {/* Right panel: terminal */}
+        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+          <div ref={containerRef} style={{ flex: 1, minHeight: 0, padding: 2, overflow: 'hidden' }} />
+        </div>
+      </div>
 
       {/* Bottom indicator bar */}
       <div style={{

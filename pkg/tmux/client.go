@@ -254,3 +254,8 @@ func (c *Client) KillSession(name string) error {
 func (c *Client) CapturePaneContent(paneID string) (string, error) {
 	return c.Exec("capture-pane", "-t", paneID, "-p")
 }
+
+// CapturePaneLines captures the last N lines of pane content including scrollback
+func (c *Client) CapturePaneLines(paneID string, lines int) (string, error) {
+	return c.Exec("capture-pane", "-t", paneID, "-p", "-S", fmt.Sprintf("-%d", lines), "-J")
+}
