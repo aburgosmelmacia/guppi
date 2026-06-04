@@ -74,7 +74,7 @@ Responde SOLO con el resumen, sin introducciones ni despedidas. Usa los emojis e
 			{"role": "user", "content": prompt},
 		},
 		"temperature": 0.3,
-		"max_tokens":   300,
+		"max_tokens":   800,
 	}
 
 	jsonBody, _ := json.Marshal(reqBody)
