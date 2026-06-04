@@ -453,6 +453,26 @@ export function TabbedView({ sessions, onNavigateSplit, getSessionEvents, getSes
       btns.style.cssText = 'display:flex;align-items:center;gap:2px'
 
       if (pane.sessionName) {
+        // Kill session button
+        const btnKill = document.createElement('button')
+        btnKill.textContent = '⏻'
+        btnKill.title = `Matar sesión ${pane.sessionName}`
+        btnKill.style.cssText = 'background:none;border:none;color:var(--destructive);cursor:pointer;font-size:13px;padding:0 3px;opacity:0.6'
+        btnKill.onmouseenter = () => { btnKill.style.opacity = '1' }
+        btnKill.onmouseleave = () => { btnKill.style.opacity = '0.6' }
+        btnKill.onclick = (e) => {
+          e.stopPropagation()
+          if (!confirm(`¿Matar sesión ${pane.sessionName}?`)) return
+          fetch('/api/session/kill', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ session: pane.sessionName }),
+          }).then(() => {
+            unassignPane(activeTab.id, pane.id)
+          }).catch(() => {})
+        }
+        btns.appendChild(btnKill)
+
         // Unassign button
         const btnClear = document.createElement('button')
         btnClear.textContent = '✕'
