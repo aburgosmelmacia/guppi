@@ -46,18 +46,21 @@ export function FullscreenView({
   const [summaryLoading, setSummaryLoading] = useState(false)
   const [summaryError, setSummaryError] = useState<string | null>(null)
   const summaryCache = useRef<Map<string, string>>(new Map())
+  const loadingSessions = useRef<Set<string>>(new Set())
 
   // ─── Fetch AI summary (cached per session) ─────────────
   const fetchSummary = async (name: string, force = false) => {
     if (!name) return
     if (!force && summaryCache.current.has(name)) return
-    if (summaryLoading) return
-    setSummaryLoading(true)
-    setSummaryError(null)
+    if (loadingSessions.current.has(name)) return
+    loadingSessions.current.add(name)
+    if (name === sessionName) {
+      setSummaryLoading(true)
+      setSummaryError(null)
+    }
     try {
       const controller = new AbortController()
       const timeout = setTimeout(() => controller.abort(), 35000)
-      console.log('[FullscreenView] fetching summary for', name)
       const res = await fetch(`/api/session/summarize?name=${encodeURIComponent(name)}`, {
         signal: controller.signal,
         credentials: 'include',
@@ -75,27 +78,28 @@ export function FullscreenView({
     } catch (e: any) {
       if (name === sessionName) {
         if (e.name === 'AbortError') {
-          setSummaryError('Timeout — el modelo tardó demasiado')
+          setSummaryError('Timeout')
         } else {
           setSummaryError(e.message || 'Error')
         }
       }
     } finally {
+      loadingSessions.current.delete(name)
       if (name === sessionName) setSummaryLoading(false)
     }
   }
 
-  // Preload summaries for all tabs in background
+  // Preload summaries for all tabs in background (concurrent, limited)
   useEffect(() => {
     const load = async () => {
-      for (const tab of tabs) {
-        if (tab.sessionName) {
-          fetchSummary(tab.sessionName)
-          await new Promise(r => setTimeout(r, 200)) // stagger requests
-        }
+      const names = tabs.map(t => t.sessionName).filter(Boolean)
+      for (const name of names) {
+        fetchSummary(name)
+        await new Promise(r => setTimeout(r, 300))
       }
     }
     load()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   // Show summary on session change (from cache or regenerate)
