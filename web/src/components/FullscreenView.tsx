@@ -52,15 +52,28 @@ export function FullscreenView({
     if (!name) { setSummary(''); setSummaryError(null); return }
     setSummaryLoading(true)
     setSummaryError(null)
+    setSummary('')
     try {
-      const res = await fetch(`/api/session/summarize?name=${encodeURIComponent(name)}`)
+      const controller = new AbortController()
+      const timeout = setTimeout(() => controller.abort(), 35000)
+      console.log('[FullscreenView] fetching summary for', name)
+      const res = await fetch(`/api/session/summarize?name=${encodeURIComponent(name)}`, {
+        signal: controller.signal,
+        credentials: 'include',
+      })
+      clearTimeout(timeout)
       if (!res.ok) throw new Error('HTTP ' + res.status)
       const data = await res.json()
       if (data.error) throw new Error(data.error)
+      if (!data.summary) throw new Error('Empty summary')
       setSummary(data.summary)
-      lastContentRef.current = data.content_hash || ''
+      lastContentRef.current = ''
     } catch (e: any) {
-      setSummaryError(e.message || 'Error')
+      if (e.name === 'AbortError') {
+        setSummaryError('Timeout — el modelo tardó demasiado')
+      } else {
+        setSummaryError(e.message || 'Error')
+      }
     } finally {
       setSummaryLoading(false)
     }

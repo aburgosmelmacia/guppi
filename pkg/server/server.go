@@ -252,11 +252,13 @@ func Run(ctx context.Context, opts *Options) error {
 		// Session summary via LLM
 		r.Get("/session/summarize", func(w http.ResponseWriter, r *http.Request) {
 			name := r.URL.Query().Get("name")
+			logrus.WithField("session", name).Info("summarize: request received")
 			if name == "" {
 				http.Error(w, "name is required", http.StatusBadRequest)
 				return
 			}
 			cfg := summarize.DefaultConfig()
+			logrus.WithField("api_key_set", cfg.APIKey != "").Info("summarize: config loaded")
 			if cfg.APIKey == "" {
 				w.Header().Set("Content-Type", "application/json")
 				json.NewEncoder(w).Encode(map[string]string{"summary": "", "error": "GUPPI_LLM_API_KEY not configured"})
