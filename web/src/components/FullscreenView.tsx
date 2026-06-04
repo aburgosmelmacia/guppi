@@ -43,22 +43,30 @@ export function FullscreenView({
   const currentTab = tabs[currentIdx]
   const sessionName = currentTab?.sessionName || ''
   const [context, setContext] = useState<string>('')
+  const [summary, setSummary] = useState<string>('')
+  const [summaryLoading, setSummaryLoading] = useState(false)
+  const [summaryError, setSummaryError] = useState<string | null>(null)
 
-  // ─── Fetch session context (recent pane content) ─────
-  useEffect(() => {
-    if (!sessionName) { setContext(''); return }
-    let cancelled = false
-    const fetchContext = async () => {
-      try {
-        const res = await fetch(`/api/session/capture?name=${encodeURIComponent(sessionName)}&lines=40`)
-        if (!res.ok || cancelled) return
-        const data = await res.json()
-        if (!cancelled) setContext(data.content || '')
-      } catch {}
+  // ─── Fetch AI summary ─────────────────────────────────
+  const fetchSummary = async (name: string) => {
+    if (!name) { setSummary(''); setSummaryError(null); return }
+    setSummaryLoading(true)
+    setSummaryError(null)
+    try {
+      const res = await fetch(`/api/session/summarize?name=${encodeURIComponent(name)}`)
+      if (!res.ok) throw new Error('HTTP ' + res.status)
+      const data = await res.json()
+      if (data.error) throw new Error(data.error)
+      setSummary(data.summary)
+    } catch (e: any) {
+      setSummaryError(e.message || 'Error')
+    } finally {
+      setSummaryLoading(false)
     }
-    fetchContext()
-    const iv = setInterval(fetchContext, 5000)
-    return () => { cancelled = true; clearInterval(iv) }
+  }
+
+  useEffect(() => {
+    if (sessionName) fetchSummary(sessionName)
   }, [sessionName])
 
   // ─── Connect terminal ─────────────────────────────────
@@ -274,14 +282,47 @@ export function FullscreenView({
               <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--warning)',
                 animation: 'pulse 1.5s ease-in-out infinite' }} />
             )}
+            <span style={{ flex: 1 }} />
+            <button onClick={() => fetchSummary(sessionName)}
+              disabled={summaryLoading}
+              style={{
+                background: 'var(--secondary)', border: '1px solid var(--border)',
+                borderRadius: 3, cursor: 'pointer', padding: '2px 6px',
+                color: 'var(--foreground)', fontSize: 10,
+                opacity: summaryLoading ? 0.5 : 1,
+              }}>
+              {summaryLoading ? '...' : '🔄'}
+            </button>
           </div>
-          {/* Context content */}
+          {/* Summary content */}
           <div style={{
-            flex: 1, overflow: 'auto', padding: '6px 10px',
-            fontSize: 10, fontFamily: "'JetBrains Mono','Fira Code',Menlo,Monaco,monospace",
-            color: 'var(--foreground)', whiteSpace: 'pre-wrap', lineHeight: 1.5,
+            flex: 1, overflow: 'auto', padding: '8px 10px',
+            fontFamily: "'JetBrains Mono','Fira Code',Menlo,Monaco,monospace",
+            color: 'var(--foreground)', lineHeight: 1.6,
           }}>
-            {context || 'Loading...'}
+            {summaryLoading && !summary ? (
+              <div style={{ fontSize: 12, color: 'var(--muted-foreground)' }}>Generando resumen...</div>
+            ) : summaryError ? (
+              <div style={{ fontSize: 12, color: 'var(--destructive)' }}>
+                Error: {summaryError}
+                <div style={{ marginTop: 8 }}>
+                  <button onClick={() => fetchSummary(sessionName)}
+                    style={{
+                      background: 'var(--secondary)', border: '1px solid var(--border)',
+                      borderRadius: 4, cursor: 'pointer', padding: '4px 12px',
+                      color: 'var(--foreground)', fontSize: 12,
+                    }}>
+                    Reintentar
+                  </button>
+                </div>
+              </div>
+            ) : summary ? (
+              <div style={{ fontSize: 12, whiteSpace: 'pre-wrap' }}>{summary}</div>
+            ) : (
+              <div style={{ fontSize: 12, color: 'var(--muted-foreground)' }}>
+                No hay resumen. Pulsa 🔄 para generar uno con IA.
+              </div>
+            )}
           </div>
         </div>
 

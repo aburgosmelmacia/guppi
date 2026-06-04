@@ -35,6 +35,7 @@ import (
 	"github.com/ekristen/guppi/pkg/socket"
 	"github.com/ekristen/guppi/pkg/state"
 	"github.com/ekristen/guppi/pkg/stats"
+	"github.com/ekristen/guppi/pkg/summarize"
 	"github.com/ekristen/guppi/pkg/tlscert"
 	"github.com/ekristen/guppi/pkg/tmux"
 	"github.com/ekristen/guppi/pkg/toolevents"
@@ -246,6 +247,37 @@ func Run(ctx context.Context, opts *Options) error {
 
 			opts.Tracker.Record(&evt)
 			w.WriteHeader(http.StatusNoContent)
+		})
+
+		// Session summary via LLM
+		r.Get("/session/summarize", func(w http.ResponseWriter, r *http.Request) {
+			name := r.URL.Query().Get("name")
+			if name == "" {
+				http.Error(w, "name is required", http.StatusBadRequest)
+				return
+			}
+			cfg := summarize.DefaultConfig()
+			if cfg.APIKey == "" {
+				w.Header().Set("Content-Type", "application/json")
+				json.NewEncoder(w).Encode(map[string]string{"summary": "", "error": "GUPPI_LLM_API_KEY not configured"})
+				return
+			}
+			content, err := opts.Client.CapturePaneLines(name, 100)
+			if err != nil {
+				w.Header().Set("Content-Type", "application/json")
+				json.NewEncoder(w).Encode(map[string]string{"summary": "", "error": err.Error()})
+				return
+			}
+			ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+			defer cancel()
+			summary, err := cfg.SummarizeSession(ctx, name, content)
+			if err != nil {
+				w.Header().Set("Content-Type", "application/json")
+				json.NewEncoder(w).Encode(map[string]string{"summary": "", "error": err.Error()})
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(map[string]string{"summary": summary})
 		})
 
 		// Capture pane content for context panel
