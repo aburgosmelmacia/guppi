@@ -469,7 +469,7 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
             <TabbedView
               sessions={sessions}
               onNavigateSplit={() => navigateTo(null)}
-              onFullscreen={(idx: number) => { setFullscreenTabIdx(idx); navigateTo('fullscreen') }}
+              onFullscreen={(idx: number) => { setFullscreenTabIdx(idx); navigateTo(null, 'fullscreen') }}
               getSessionEvents={getSessionEvents}
               getSessionActivity={getSessionActivity}
               sessionNeedsAttention={sessionNeedsAttention}
