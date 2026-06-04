@@ -195,20 +195,39 @@ export function NotionTasks() {
       })
     }
 
-    // Sort groups: today first, then tomorrow, then by date, then sin fecha last
+    // Sort groups: overdue first, then today, then tomorrow, then future, sin fecha last
     groups.sort((a, b) => {
-      if (a.label === 'Sin fecha') return 1
-      if (b.label === 'Sin fecha') return -1
-      if (a.label === 'Hoy') return -1
-      if (b.label === 'Hoy') return 1
-      if (a.label === 'Mañana') return -1
-      if (b.label === 'Mañana') return 1
+      const aSin = a.label === 'Sin fecha'
+      const bSin = b.label === 'Sin fecha'
+      if (aSin && !bSin) return 1
+      if (!aSin && bSin) return -1
+      if (aSin && bSin) return 0
+
+      const aHoy = a.label === 'Hoy'
+      const bHoy = b.label === 'Hoy'
+      const aMan = a.label === 'Mañana'
+      const bMan = b.label === 'Mañana'
+      const aOver = !!(a as any)._overdue
+      const bOver = !!(b as any)._overdue
+
+      // Both overdue: sort by date
+      if (aOver && bOver) return a.date.localeCompare(b.date)
+      // One overdue: it goes first
+      if (aOver) return -1
+      if (bOver) return 1
+      // Hoy vs Mañana: hoy first
+      if (aHoy && bMan) return -1
+      if (bHoy && aMan) return 1
+      // Hoy or Mañana vs future: hoy/mañana first
+      if (aHoy || aMan) return -1
+      if (bHoy || bMan) return 1
+      // Both future: sort by date
       return a.date.localeCompare(b.date)
     })
 
     return groups
   }, [rawTasks])
-  console.log('[NotionTasks] dayGroups:', dayGroups.map(g => `${g.label}: ${g.tasks.length} tasks (${g.tasks.map(t => t.task_id).join(', ')})`))
+  console.log('[NotionTasks] dayGroups:', dayGroups.map(g => `${g.label}: ${g.tasks.length} tasks${(g as any)._overdue ? ' ⚠' : ''}`))
 
   // ─── Start session ────────────────────────────────────
   const startSession = async (task: EnrichedTask) => {
