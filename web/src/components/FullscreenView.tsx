@@ -42,10 +42,10 @@ export function FullscreenView({
 
   const currentTab = tabs[currentIdx]
   const sessionName = currentTab?.sessionName || ''
-  const [context, setContext] = useState<string>('')
   const [summary, setSummary] = useState<string>('')
   const [summaryLoading, setSummaryLoading] = useState(false)
   const [summaryError, setSummaryError] = useState<string | null>(null)
+  const lastContentRef = useRef<string>('')
 
   // ─── Fetch AI summary ─────────────────────────────────
   const fetchSummary = async (name: string) => {
@@ -58,6 +58,7 @@ export function FullscreenView({
       const data = await res.json()
       if (data.error) throw new Error(data.error)
       setSummary(data.summary)
+      lastContentRef.current = data.content_hash || ''
     } catch (e: any) {
       setSummaryError(e.message || 'Error')
     } finally {
@@ -67,6 +68,23 @@ export function FullscreenView({
 
   useEffect(() => {
     if (sessionName) fetchSummary(sessionName)
+  }, [sessionName])
+
+  // Auto-regenerate when content changes (poll every 15s)
+  useEffect(() => {
+    if (!sessionName) return
+    const iv = setInterval(async () => {
+      try {
+        const res = await fetch(`/api/session/capture?name=${encodeURIComponent(sessionName)}&lines=80`)
+        if (!res.ok) return
+        const data = await res.json()
+        if (data.content && data.content !== lastContentRef.current) {
+          lastContentRef.current = data.content
+          fetchSummary(sessionName)
+        }
+      } catch {}
+    }, 15000)
+    return () => clearInterval(iv)
   }, [sessionName])
 
   // ─── Connect terminal ─────────────────────────────────
