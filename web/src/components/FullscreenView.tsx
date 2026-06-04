@@ -201,14 +201,29 @@ export function FullscreenView({
     ws.binaryType = 'arraybuffer'
     wsRef.current = ws
 
+    // After the initial history dump settles, scroll to bottom.
+    let initialScrollDone = false
+    const scrollToBottom = () => { if (!initialScrollDone) { initialScrollDone = true; term.scrollToBottom() } }
+    const scrollTimer = setTimeout(scrollToBottom, 500)
+
     ws.onmessage = e => {
       if (e.data instanceof ArrayBuffer) term.write(new Uint8Array(e.data))
       else term.write(e.data as string)
+      if (!initialScrollDone) { clearTimeout(scrollTimer); setTimeout(scrollToBottom, 200) }
     }
+
+    // Shift+Enter must behave like the other terminal views: send CSI-u Shift+Enter
+    // before xterm turns it into a plain Enter.
+    const onShiftEnter = (e: KeyboardEvent) => {
+      if (e.key !== 'Enter' || !e.shiftKey) return
+      e.preventDefault(); e.stopImmediatePropagation()
+      if (ws.readyState === WebSocket.OPEN) ws.send(new TextEncoder().encode('\x1b[13;2u'))
+    }
+    container.addEventListener('keydown', onShiftEnter, true)
 
     term.onData(d => {
       if (ws.readyState === WebSocket.OPEN) {
-        const processed = d.includes('\n') ? d.replace(/\r?\n/g, '\x1b[13;2u') : d
+        const processed = /[\r\n]/.test(d) ? d.replace(/\r\n|\r|\n/g, '\x1b[13;2u') : d
         ws.send(new TextEncoder().encode(processed))
       }
     })
@@ -262,10 +277,26 @@ export function FullscreenView({
     }
     document.addEventListener('paste', onPaste, true)
 
+    // Drag & drop file upload — same behavior as normal/split terminals.
+    const dragOverHandler = (e: DragEvent) => {
+      if (container.contains(e.target as Node)) e.preventDefault()
+    }
+    const dropHandler = (e: DragEvent) => {
+      if (!container.contains(e.target as Node)) return
+      e.preventDefault()
+      const file = e.dataTransfer?.files?.[0]
+      if (!file || ws.readyState !== WebSocket.OPEN) return
+      uploadFile(file, ws)
+    }
+    document.addEventListener('dragover', dragOverHandler, true)
+    document.addEventListener('drop', dropHandler, true)
+
     // Custom key handler
     term.attachCustomKeyEventHandler((e) => {
-      // Let Alt+Arrow pass through for navigation
-      if (e.altKey && !e.metaKey && !e.ctrlKey && (e.key === 'ArrowRight' || e.key === 'ArrowLeft') && e.type === 'keydown') {
+      // Let Alt+Arrow / Alt+Shift+Arrow pass through for navigation
+      if (e.altKey && !e.metaKey && !e.ctrlKey &&
+          (e.key === 'ArrowRight' || e.key === 'ArrowLeft' || e.key === 'ArrowUp' || e.key === 'ArrowDown') &&
+          e.type === 'keydown') {
         e.preventDefault()
         return false
       }
@@ -277,8 +308,12 @@ export function FullscreenView({
     })
 
     return () => {
+      clearTimeout(scrollTimer)
       resizeObserver.disconnect()
+      container.removeEventListener('keydown', onShiftEnter, true)
       document.removeEventListener('paste', onPaste, true)
+      document.removeEventListener('dragover', dragOverHandler, true)
+      document.removeEventListener('drop', dropHandler, true)
       if (wsRef.current) { wsRef.current.onclose = null; wsRef.current.close() }
       term.dispose()
     }
