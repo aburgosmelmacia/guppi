@@ -45,8 +45,6 @@ export function FullscreenView({
   const [summary, setSummary] = useState<string>('')
   const [summaryLoading, setSummaryLoading] = useState(false)
   const [summaryError, setSummaryError] = useState<string | null>(null)
-  const lastContentHashRef = useRef<string>('')
-  const regenerateTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
 
   // ─── Fetch AI summary ─────────────────────────────────
   const fetchSummary = async (name: string) => {
@@ -68,7 +66,6 @@ export function FullscreenView({
       if (!data.summary) throw new Error('Empty summary')
       setSummary(data.summary)
       setSummaryError(null)
-      lastContentHashRef.current = ''
     } catch (e: any) {
       if (e.name === 'AbortError') {
         setSummaryError('Timeout — el modelo tardó demasiado')
@@ -82,28 +79,6 @@ export function FullscreenView({
 
   useEffect(() => {
     if (sessionName) fetchSummary(sessionName)
-  }, [sessionName])
-
-  // Auto-regenerate when content changes significantly (poll every 30s)
-  useEffect(() => {
-    if (!sessionName) return
-    const iv = setInterval(async () => {
-      try {
-        const res = await fetch(`/api/session/capture?name=${encodeURIComponent(sessionName)}&lines=80`)
-        if (!res.ok) return
-        const data = await res.json()
-        if (!data.content) return
-        // Hash: first 100 + last 100 chars to catch real changes, ignore clock noise
-        const hash = data.content.length + '|' + data.content.slice(0, 100) + data.content.slice(-100)
-        if (hash !== lastContentHashRef.current && lastContentHashRef.current !== '') {
-          lastContentHashRef.current = hash
-          fetchSummary(sessionName)
-        } else if (lastContentHashRef.current === '') {
-          lastContentHashRef.current = hash
-        }
-      } catch {}
-    }, 30000)
-    return () => clearInterval(iv)
   }, [sessionName])
 
   // ─── Connect terminal ─────────────────────────────────
