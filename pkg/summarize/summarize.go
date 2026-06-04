@@ -8,16 +8,18 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 )
 
 // Config holds the LLM API configuration
 type Config struct {
-	BaseURL string // e.g. "https://api.deepseek.com" or "https://api.openai.com/v1"
-	APIKey  string
-	Model   string // e.g. "deepseek-chat" or "deepseek-flash"
-	Timeout time.Duration
+	BaseURL   string // e.g. "https://api.deepseek.com" or "https://api.openai.com/v1"
+	APIKey    string
+	Model     string // e.g. "deepseek-chat" or "deepseek-flash"
+	Timeout   time.Duration
+	MaxTokens int
 }
 
 // DefaultConfig returns a config from environment variables
@@ -30,12 +32,24 @@ func DefaultConfig() *Config {
 	if model == "" {
 		model = "deepseek-chat"
 	}
-	timeout := 30 * time.Second
+	timeout := 45 * time.Second
+	if raw := os.Getenv("GUPPI_LLM_TIMEOUT_SECONDS"); raw != "" {
+		if seconds, err := strconv.Atoi(raw); err == nil && seconds > 0 {
+			timeout = time.Duration(seconds) * time.Second
+		}
+	}
+	maxTokens := 1600
+	if raw := os.Getenv("GUPPI_LLM_MAX_TOKENS"); raw != "" {
+		if tokens, err := strconv.Atoi(raw); err == nil && tokens > 0 {
+			maxTokens = tokens
+		}
+	}
 	return &Config{
-		BaseURL: base,
-		APIKey:  os.Getenv("GUPPI_LLM_API_KEY"),
-		Model:   model,
-		Timeout: timeout,
+		BaseURL:   base,
+		APIKey:    os.Getenv("GUPPI_LLM_API_KEY"),
+		Model:     model,
+		Timeout:   timeout,
+		MaxTokens: maxTokens,
 	}
 }
 
@@ -46,27 +60,41 @@ func (c *Config) SummarizeSession(ctx context.Context, taskName, content string)
 	}
 
 	// Trim content to avoid huge prompts
-	maxChars := 8000
+	maxChars := 16000
 	if len(content) > maxChars {
 		content = content[len(content)-maxChars:]
 	}
 
-	prompt := fmt.Sprintf(`Eres un asistente que resume la actividad de una sesión de terminal de un agente de IA.
+	prompt := fmt.Sprintf(`Eres un asistente que resume la actividad de una sesión de terminal de un agente de IA para que una persona pueda cambiar rápido de contexto y tomar la siguiente decisión sin releer la terminal.
 
-El agente está trabajando en: %s
+Sesión/tarea: %s
 
-Contenido reciente de la sesión (últimas líneas):
+Contenido reciente de la sesión:
 ---
 %s
 ---
 
-Genera un resumen MUY conciso en español (máximo 4-5 líneas) que incluya:
-1. 🎯 Objetivo: qué está haciendo el agente (1 línea)
-2. ✅ Completado: pasos ya terminados
-3. 🔄 En progreso: en qué está ahora
-4. ⏳ Pendiente: qué queda por hacer
+Genera un resumen en español, útil y bastante exhaustivo, aprovechando el espacio disponible.
 
-Responde SOLO con el resumen, sin introducciones ni despedidas. Usa los emojis exactamente como se indica.`, taskName, content)
+Formato obligatorio:
+- TEXTO PLANO solamente. No uses Markdown: nada de asteriscos, negritas, backticks, almohadillas, tablas ni bloques de código.
+- Usa estos apartados exactamente, con emoji y título normal:
+🎯 Objetivo actual
+📌 Contexto clave
+✅ Hecho
+🔄 Estado actual
+⚠️ Riesgos o bloqueos
+⏭️ Próximas acciones/decisiones
+
+Contenido esperado:
+- 10 a 18 líneas en total.
+- Sé concreto: conserva nombres de tareas, IDs, rutas, comandos relevantes, cifras, errores, URLs, ramas, commits, servicios, horarios y decisiones tomadas.
+- Distingue hechos confirmados de inferencias.
+- Si falta información en la terminal, dilo explícitamente.
+- No inventes datos.
+- No empieces con frases tipo "Aquí tienes" ni termines con despedidas.
+
+Responde SOLO con el resumen.`, taskName, content)
 
 	reqBody := map[string]interface{}{
 		"model": c.Model,
@@ -74,7 +102,7 @@ Responde SOLO con el resumen, sin introducciones ni despedidas. Usa los emojis e
 			{"role": "user", "content": prompt},
 		},
 		"temperature": 0,
-		"max_tokens":   800,
+		"max_tokens":  c.MaxTokens,
 	}
 
 	jsonBody, _ := json.Marshal(reqBody)
@@ -113,5 +141,22 @@ Responde SOLO con el resumen, sin introducciones ni despedidas. Usa los emojis e
 		return "", fmt.Errorf("empty response from LLM")
 	}
 
-	return strings.TrimSpace(result.Choices[0].Message.Content), nil
+	return cleanPlainTextSummary(result.Choices[0].Message.Content), nil
+}
+
+func cleanPlainTextSummary(summary string) string {
+	out := strings.TrimSpace(summary)
+	// Defensive cleanup: the prompt forbids Markdown, but strip common raw markers if the model ignores it.
+	out = strings.ReplaceAll(out, "**", "")
+	out = strings.ReplaceAll(out, "__", "")
+	out = strings.ReplaceAll(out, "`", "")
+	out = strings.ReplaceAll(out, "```", "")
+	lines := strings.Split(out, "\n")
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		trimmed = strings.TrimLeft(trimmed, "#")
+		trimmed = strings.TrimSpace(trimmed)
+		lines[i] = trimmed
+	}
+	return strings.TrimSpace(strings.Join(lines, "\n"))
 }

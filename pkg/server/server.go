@@ -26,8 +26,8 @@ import (
 
 	wp "github.com/SherClockHolmes/webpush-go"
 
-	"github.com/ekristen/guppi/pkg/agentcheck"
 	"github.com/ekristen/guppi/pkg/activity"
+	"github.com/ekristen/guppi/pkg/agentcheck"
 	"github.com/ekristen/guppi/pkg/auth"
 	"github.com/ekristen/guppi/pkg/common"
 	"github.com/ekristen/guppi/pkg/identity"
@@ -43,7 +43,6 @@ import (
 	"github.com/ekristen/guppi/pkg/webpush"
 	"github.com/ekristen/guppi/pkg/ws"
 )
-
 
 type sessionSummaryCacheEntry struct {
 	Summary   string
@@ -318,13 +317,13 @@ func Run(ctx context.Context, opts *Options) error {
 				json.NewEncoder(w).Encode(map[string]string{"summary": "", "error": "GUPPI_LLM_API_KEY not configured"})
 				return
 			}
-			content, err := opts.Client.CapturePaneLines(name, 100)
+			content, err := opts.Client.CapturePaneLines(name, 200)
 			if err != nil {
 				w.Header().Set("Content-Type", "application/json")
 				json.NewEncoder(w).Encode(map[string]string{"summary": "", "error": err.Error()})
 				return
 			}
-			ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+			ctx, cancel := context.WithTimeout(r.Context(), cfg.Timeout)
 			defer cancel()
 			summary, err := cfg.SummarizeSession(ctx, name, content)
 			if err != nil {
