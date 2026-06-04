@@ -127,6 +127,10 @@ export function NotionTasks() {
         return { id: page.id, task_id, title, status, planStart, planEnd, urgency, difficulty, difficultyVal, estimatedHours }
       })
       setRawTasks(mapped)
+      // Cache all task page IDs so pane headers can link to Notion
+      for (const t of mapped) {
+        try { localStorage.setItem('guppi:notion:' + t.task_id, t.id) } catch {}
+      }
       console.log('[NotionTasks] received', mapped.length, 'tasks, first 3 planStarts:', mapped.slice(0,3).map(t => t.planStart), 'today tasks:', mapped.filter(t => t.planStart === '2026-06-01' || (t.planStart <= '2026-06-01' && t.planEnd >= '2026-06-01')).map(t => t.task_id))
     } catch (e: any) {
       setError(e.message || 'Error loading tasks')
@@ -251,7 +255,9 @@ export function NotionTasks() {
         body: JSON.stringify({ task_id: task.task_id, title: task.title }),
       })
       if (res.ok) {
-        fetchSessions() // refresh session list
+        // Store page ID so TabbedView can link to Notion
+        try { localStorage.setItem('guppi:notion:' + task.task_id, task.id) } catch {}
+        fetchSessions()
       }
     } catch {}
     setStarting(null)

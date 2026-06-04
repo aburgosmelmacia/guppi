@@ -444,9 +444,28 @@ export function TabbedView({ sessions, onNavigateSplit, getSessionEvents, getSes
       
       const lbl = document.createElement('span')
       lbl.style.cssText = 'font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap'
-      lbl.textContent = pane.sessionName
+      const displayName = pane.sessionName
         ? (pane.windowIdx != null ? `${pane.sessionName}:${pane.windowIdx}` : pane.sessionName)
         : '(vacío)'
+
+      // Look up Notion page ID for this session
+      const notionPageId = pane.sessionName
+        ? (() => { try { return localStorage.getItem('guppi:notion:' + pane.sessionName) } catch { return null } })()
+        : null
+
+      if (notionPageId) {
+        const link = document.createElement('a')
+        link.href = `https://www.notion.so/${notionPageId}`
+        link.target = '_blank'
+        link.rel = 'noopener'
+        link.textContent = displayName
+        link.style.cssText = 'color:var(--primary);text-decoration:none;font-weight:600'
+        link.onmouseenter = () => { link.style.textDecoration = 'underline' }
+        link.onmouseleave = () => { link.style.textDecoration = 'none' }
+        lbl.appendChild(link)
+      } else {
+        lbl.textContent = displayName
+      }
       hdr.appendChild(lbl)
 
       const btns = document.createElement('span')
