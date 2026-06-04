@@ -79,9 +79,11 @@ export function FullscreenView({
     }
   }
 
+  // Trigger summary fetch when session changes (Alt+Arrow / Alt+number)
   useEffect(() => {
     if (sessionName) { fetchedForRef.current = ''; fetchSummary(sessionName) }
-  }, [sessionName])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentIdx])
 
   // ─── Connect terminal ─────────────────────────────────
   useEffect(() => {
