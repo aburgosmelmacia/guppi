@@ -223,7 +223,9 @@ export function FullscreenView({
 
     term.onData(d => {
       if (ws.readyState === WebSocket.OPEN) {
-        const processed = /[\r\n]/.test(d) ? d.replace(/\r\n|\r|\n/g, '\x1b[13;2u') : d
+        // Plain Enter from xterm is usually "\r" and must stay as Enter to submit.
+        // Multiline paste contains "\n"/"\r\n"; convert only those line breaks to Shift+Enter.
+        const processed = d.includes('\n') ? d.replace(/\r?\n/g, '\x1b[13;2u') : d
         ws.send(new TextEncoder().encode(processed))
       }
     })
