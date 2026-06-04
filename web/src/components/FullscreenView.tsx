@@ -1,0 +1,268 @@
+import { useEffect, useRef, useState } from 'react'
+import { Terminal } from '@xterm/xterm'
+import { FitAddon } from '@xterm/addon-fit'
+import { WebLinksAddon } from '@xterm/addon-web-links'
+import { type Session } from '../hooks/useSessions'
+import { type ToolEvent } from '../hooks/useToolEvents'
+import { type ActivitySnapshot } from '../hooks/useActivity'
+import { usePreferences } from '../hooks/usePreferences'
+import { getXtermTheme } from '../theme'
+import { uploadFile } from '../hooks/useTerminal'
+import '@xterm/xterm/css/xterm.css'
+
+// ─── Types ────────────────────────────────────────────────
+interface TabInfo {
+  id: string
+  name: string
+  sessionName: string
+  windowIdx: number | null
+  needsAttention: boolean
+  hasError: boolean
+  active: boolean
+}
+
+interface FullscreenViewProps {
+  tabs: TabInfo[]
+  initialIndex: number
+  sessions: Session[]
+  onExit: () => void
+  getSessionEvents: (session: string) => ToolEvent[]
+  getSessionActivity: (session: string) => ActivitySnapshot | undefined
+}
+
+// ─── Component ────────────────────────────────────────────
+export function FullscreenView({
+  tabs, initialIndex, sessions, onExit,
+  getSessionEvents, getSessionActivity,
+}: FullscreenViewProps) {
+  const { prefs } = usePreferences()
+  const containerRef = useRef<HTMLDivElement>(null)
+  const termRef = useRef<Terminal | null>(null)
+  const wsRef = useRef<WebSocket | null>(null)
+  const [currentIdx, setCurrentIdx] = useState(Math.max(0, Math.min(initialIndex, tabs.length - 1)))
+
+  const currentTab = tabs[currentIdx]
+  const sessionName = currentTab?.sessionName || ''
+
+  // ─── Connect terminal ─────────────────────────────────
+  useEffect(() => {
+    if (!containerRef.current || !sessionName) return
+
+    // Cleanup old
+    if (wsRef.current) { wsRef.current.onclose = null; wsRef.current.close() }
+    if (termRef.current) termRef.current.dispose()
+
+    const container = containerRef.current
+    const xtermTheme = getXtermTheme(prefs.theme)
+    const fontFamily = `'${prefs.terminal.font_family}', 'JetBrains Mono', 'Fira Code', Menlo, Monaco, monospace`
+
+    const term = new Terminal({
+      theme: xtermTheme, cursorBlink: true, cursorStyle: 'bar',
+      fontSize: prefs.terminal.font_size, fontFamily,
+      scrollback: prefs.terminal.scrollback,
+      allowProposedApi: true,
+      rightClickSelectsWord: true, macOptionClickForcesSelection: true,
+    })
+
+    const fitAddon = new FitAddon()
+    term.loadAddon(fitAddon)
+    term.loadAddon(new WebLinksAddon())
+    termRef.current = term
+
+    term.open(container)
+    setTimeout(() => { try { fitAddon.fit() } catch {} }, 50)
+
+    const cols = term.cols || 80
+    const rows = term.rows || 24
+
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
+    let url = `${proto}//${window.location.host}/ws/session?name=${encodeURIComponent(sessionName)}&cols=${cols}&rows=${rows}`
+    if (currentTab.windowIdx != null) url += `&window=${currentTab.windowIdx}`
+    const ws = new WebSocket(url)
+    ws.binaryType = 'arraybuffer'
+    wsRef.current = ws
+
+    ws.onmessage = e => {
+      if (e.data instanceof ArrayBuffer) term.write(new Uint8Array(e.data))
+      else term.write(e.data as string)
+    }
+
+    term.onData(d => {
+      if (ws.readyState === WebSocket.OPEN) {
+        const processed = d.includes('\n') ? d.replace(/\r?\n/g, '\x1b[13;2u') : d
+        ws.send(new TextEncoder().encode(processed))
+      }
+    })
+
+    term.onResize(({ cols, rows }) => {
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: 'resize', cols, rows }))
+      }
+    })
+
+    // Copy on select
+    term.onSelectionChange(() => {
+      const sel = term.getSelection()
+      if (sel) navigator.clipboard?.writeText(sel).catch(() => {})
+    })
+
+    // Paste
+    const onPaste = (e: ClipboardEvent) => {
+      if (!container.contains(e.target as Node)) return
+      const text = e.clipboardData?.getData('text/plain')
+      if (text) return // let xterm handle text paste
+
+      // Image paste
+      e.preventDefault(); e.stopImmediatePropagation()
+      if (!ws || ws.readyState !== WebSocket.OPEN) return
+      if (navigator.clipboard?.read) {
+        navigator.clipboard.read().then(async (clipItems) => {
+          for (const ci of clipItems) {
+            for (const type of ci.types) {
+              if (type.startsWith('image/')) {
+                const blob = await ci.getType(type)
+                const ext = type.split('/')[1] || 'png'
+                const file = new File([blob], `clipboard-${Date.now()}.${ext}`, { type })
+                uploadFile(file, ws)
+                return
+              }
+            }
+          }
+        }).catch(() => {})
+      }
+      const items = e.clipboardData?.items
+      if (items) {
+        for (let i = 0; i < items.length; i++) {
+          const item = items[i]
+          if (item.type.startsWith('image/')) {
+            const file = item.getAsFile()
+            if (file) uploadFile(file, ws)
+          }
+        }
+      }
+    }
+    document.addEventListener('paste', onPaste, true)
+
+    // Custom key handler
+    term.attachCustomKeyEventHandler((e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === 'c' && e.type === 'keydown') {
+        const sel = term.getSelection()
+        if (sel) { navigator.clipboard?.writeText(sel); term.clearSelection(); return false }
+      }
+      return true
+    })
+
+    return () => {
+      document.removeEventListener('paste', onPaste, true)
+      if (wsRef.current) { wsRef.current.onclose = null; wsRef.current.close() }
+      term.dispose()
+    }
+  }, [currentIdx, sessionName, prefs.theme, prefs.terminal.font_size, prefs.terminal.font_family, prefs.terminal.scrollback, currentTab?.windowIdx])
+
+  // ─── Keyboard navigation ──────────────────────────────
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      // Alt+Right → next
+      if (e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey && e.key === 'ArrowRight') {
+        e.preventDefault()
+        setCurrentIdx(i => Math.min(i + 1, tabs.length - 1))
+        return
+      }
+      // Alt+Left → prev
+      if (e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey && e.key === 'ArrowLeft') {
+        e.preventDefault()
+        setCurrentIdx(i => Math.max(i - 1, 0))
+        return
+      }
+      // Alt+1..9 → jump
+      if (e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey && e.key >= '1' && e.key <= '9') {
+        e.preventDefault()
+        const n = parseInt(e.key) - 1
+        if (n < tabs.length) setCurrentIdx(n)
+        return
+      }
+      // Ctrl+W → close
+      if ((e.metaKey || e.ctrlKey) && e.key === 'w' && !e.shiftKey) {
+        e.preventDefault()
+        const newTabs = tabs.filter((_, i) => i !== currentIdx)
+        if (newTabs.length === 0) { onExit(); return }
+        // Remove tab from localStorage
+        try {
+          const raw = localStorage.getItem('guppi:tabs')
+          if (raw) {
+            const stored = JSON.parse(raw)
+            const filtered = stored.filter((_: any, i: number) => i !== currentIdx)
+            localStorage.setItem('guppi:tabs', JSON.stringify(filtered))
+          }
+        } catch {}
+        setCurrentIdx(i => Math.min(i, tabs.length - 2))
+        return
+      }
+      // Esc → exit
+      if (e.key === 'Escape') {
+        onExit()
+        return
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [currentIdx, tabs.length, onExit])
+
+  // ─── Render ───────────────────────────────────────────
+  return (
+    <div className="flex-1 flex flex-col overflow-hidden" style={{ background: 'var(--background)' }}>
+      {/* Terminal area */}
+      <div ref={containerRef} className="flex-1" style={{ minHeight: 0, padding: 2 }} />
+
+      {/* Bottom indicator bar */}
+      <div style={{
+        display: 'flex', alignItems: 'center', gap: 6,
+        padding: '6px 12px', background: 'var(--card)',
+        borderTop: '1px solid var(--border)', flexShrink: 0,
+        fontFamily: "'JetBrains Mono','Fira Code',Menlo,Monaco,monospace",
+        fontSize: 11, overflowX: 'auto',
+      }}>
+        <button onClick={onExit} title="Back to split view"
+          style={{
+            background: 'var(--secondary)', border: '1px solid var(--border)',
+            borderRadius: 3, cursor: 'pointer', padding: '2px 8px',
+            color: 'var(--foreground)', fontSize: 11, flexShrink: 0,
+          }}>
+          ⛶ Split
+        </button>
+
+        <span style={{ color: 'var(--muted-foreground)', flexShrink: 0 }}>
+          {currentIdx + 1}/{tabs.length}
+        </span>
+
+        {tabs.map((tab, i) => (
+          <button key={tab.id}
+            onClick={() => setCurrentIdx(i)}
+            style={{
+              display: 'flex', alignItems: 'center', gap: 4,
+              padding: '2px 8px', borderRadius: 4, cursor: 'pointer',
+              background: i === currentIdx ? 'var(--primary)' : 'transparent',
+              border: i === currentIdx ? '1px solid var(--primary)' : '1px solid transparent',
+              color: i === currentIdx ? 'var(--primary-foreground)' : 'var(--muted-foreground)',
+              whiteSpace: 'nowrap', flexShrink: 0,
+              fontWeight: i === currentIdx ? 600 : 400,
+              fontSize: 11,
+            }}
+          >
+            {tab.needsAttention && (
+              <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--warning)',
+                animation: 'pulse 1.5s ease-in-out infinite' }} />
+            )}
+            {tab.hasError && !tab.needsAttention && (
+              <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--destructive)' }} />
+            )}
+            {tab.active && !tab.needsAttention && !tab.hasError && (
+              <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--success)' }} />
+            )}
+            {tab.name}
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}

@@ -96,12 +96,13 @@ function deriveTabName(tab: TabDef, sessions: Session[]): string {
 interface TabbedViewProps {
   sessions: Session[]
   onNavigateSplit: () => void
+  onFullscreen: (tabIdx: number) => void
   getSessionEvents: (session: string) => ToolEvent[]
   getSessionActivity: (session: string) => ActivitySnapshot | undefined
   sessionNeedsAttention: (session: string) => boolean
 }
 
-export function TabbedView({ sessions, onNavigateSplit, getSessionEvents, getSessionActivity, sessionNeedsAttention }: TabbedViewProps) {
+export function TabbedView({ sessions, onNavigateSplit, onFullscreen, getSessionEvents, getSessionActivity, sessionNeedsAttention }: TabbedViewProps) {
   const { prefs } = usePreferences()
   const gridRef = useRef<HTMLDivElement>(null)
   const [tabs, setTabs] = useState<TabDef[]>(() => loadTabs())
@@ -835,6 +836,11 @@ export function TabbedView({ sessions, onNavigateSplit, getSessionEvents, getSes
         )})}
         <button onClick={() => setShowPicker(p => !p)} style={{ padding: '4px 10px', fontSize: 16, cursor: 'pointer', background: 'transparent', border: 'none', color: 'var(--muted-foreground)', fontWeight: 600, flexShrink: 0 }} title="Add tab">+</button>
         <span style={{ flex: 1 }} />
+        {activeTab && (
+          <button onClick={() => onFullscreen(tabs.findIndex(t => t.id === activeTab.id))}
+            style={{ padding: '2px 8px', fontSize: 14, cursor: 'pointer', background: 'transparent', border: 'none', color: 'var(--muted-foreground)', flexShrink: 0 }}
+            title="Fullscreen slideshow">⛶</button>
+        )}
         {activeTab && (
           <button onClick={() => setShowGridPicker(p => !p)}
             style={{ padding: '2px 8px', fontSize: 11, cursor: 'pointer', background: showGridPicker ? 'var(--secondary)' : 'transparent', border: '1px solid var(--border)', borderRadius: 3, color: 'var(--muted-foreground)', flexShrink: 0 }}

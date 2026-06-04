@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef } from 'react'
 import { Sidebar } from './components/Sidebar'
 import { Terminal } from './components/Terminal'
 import { Overview } from './components/Overview'
+import { FullscreenView } from './components/FullscreenView'
 import { TabbedView } from './components/TabbedView'
 import { NotionTasks } from './components/NotionTasks'
 import { QuickSwitcher } from './components/QuickSwitcher'
@@ -24,7 +25,7 @@ import { usePreferencesProvider, usePreferences, PreferencesContext } from './ho
 import { useAuth } from './hooks/useAuth'
 import { applyTheme } from './theme'
 
-type View = 'overview' | 'session' | 'settings' | 'setup' | 'split' | 'tasks'
+type View = 'overview' | 'session' | 'settings' | 'setup' | 'split' | 'tasks' | 'fullscreen'
 
 function getViewFromPath(): { view: View; sessionKey: string | null } {
   if (window.location.pathname === '/settings') {
@@ -61,6 +62,7 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
   const { processToolEvent } = useNotifications(pushState === 'subscribed')
   const { hosts, refresh: refreshHosts } = useHosts()
   const [currentView, setCurrentView] = useState<View>(() => getViewFromPath().view)
+  const [fullscreenTabIdx, setFullscreenTabIdx] = useState(0)
   const [selectedSession, setSelectedSession] = useState<string | null>(() => getViewFromPath().sessionKey)
   const hasMultipleHosts = hosts.length > 1
   const [serverVersion, setServerVersion] = useState<string | null>(null)
@@ -467,10 +469,44 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
             <TabbedView
               sessions={sessions}
               onNavigateSplit={() => navigateTo(null)}
+              onFullscreen={(idx: number) => { setFullscreenTabIdx(idx); navigateTo('fullscreen') }}
               getSessionEvents={getSessionEvents}
               getSessionActivity={getSessionActivity}
               sessionNeedsAttention={sessionNeedsAttention}
             />
+          ) : currentView === 'fullscreen' ? (
+            (() => {
+              // Build tab list from localStorage
+              let storedTabs: any[] = []
+              try {
+                const raw = localStorage.getItem('guppi:tabs')
+                if (raw) storedTabs = JSON.parse(raw)
+              } catch {}
+              const tabInfos = storedTabs.map((t: any) => {
+                const pane = t.panes?.[0]
+                const sn = pane?.sessionName || ''
+                const events = getSessionEvents(sn)
+                return {
+                  id: t.id,
+                  name: t.customName || sn || 'New tab',
+                  sessionName: sn,
+                  windowIdx: pane?.windowIdx ?? null,
+                  needsAttention: events.some(e => e.status === 'waiting'),
+                  hasError: events.some(e => e.status === 'error'),
+                  active: events.some(e => e.status === 'active'),
+                }
+              })
+              return (
+                <FullscreenView
+                  tabs={tabInfos}
+                  initialIndex={fullscreenTabIdx}
+                  sessions={sessions}
+                  onExit={() => navigateTo(null)}
+                  getSessionEvents={getSessionEvents}
+                  getSessionActivity={getSessionActivity}
+                />
+              )
+            })()
           ) : currentView === 'setup' ? (
             <Setup onComplete={() => navigateTo(null)} />
           ) : currentView === 'settings' ? (
