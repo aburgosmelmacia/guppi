@@ -45,10 +45,12 @@ export function FullscreenView({
   const [summary, setSummary] = useState<string>('')
   const [summaryLoading, setSummaryLoading] = useState(false)
   const [summaryError, setSummaryError] = useState<string | null>(null)
+  const fetchedForRef = useRef<string>('')
 
-  // ─── Fetch AI summary ─────────────────────────────────
+  // ─── Fetch AI summary (only once per session) ──────────
   const fetchSummary = async (name: string) => {
-    if (!name) { setSummary(''); setSummaryError(null); return }
+    if (!name || fetchedForRef.current === name) return
+    fetchedForRef.current = name
     setSummaryLoading(true)
     setSummaryError(null)
     try {
@@ -78,7 +80,7 @@ export function FullscreenView({
   }
 
   useEffect(() => {
-    if (sessionName) fetchSummary(sessionName)
+    if (sessionName) { fetchedForRef.current = ''; fetchSummary(sessionName) }
   }, [sessionName])
 
   // ─── Connect terminal ─────────────────────────────────
@@ -295,7 +297,7 @@ export function FullscreenView({
                 animation: 'pulse 1.5s ease-in-out infinite' }} />
             )}
             <span style={{ flex: 1 }} />
-            <button onClick={() => fetchSummary(sessionName)}
+            <button onClick={() => { fetchedForRef.current = ''; fetchSummary(sessionName) }}
               disabled={summaryLoading}
               style={{
                 background: 'var(--secondary)', border: '1px solid var(--border)',
@@ -318,7 +320,7 @@ export function FullscreenView({
               <div style={{ fontSize: 12, color: 'var(--destructive)' }}>
                 Error: {summaryError}
                 <div style={{ marginTop: 8 }}>
-                  <button onClick={() => fetchSummary(sessionName)}
+                  <button onClick={() => { fetchedForRef.current = ''; fetchSummary(sessionName) }}
                     style={{
                       background: 'var(--secondary)', border: '1px solid var(--border)',
                       borderRadius: 4, cursor: 'pointer', padding: '4px 12px',
