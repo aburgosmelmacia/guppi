@@ -57,7 +57,7 @@ export function FullscreenView({
 
     const term = new Terminal({
       theme: xtermTheme, cursorBlink: true, cursorStyle: 'bar',
-      fontSize: prefs.terminal.font_size, fontFamily,
+      fontSize: 13, fontFamily,
       scrollback: prefs.terminal.scrollback,
       allowProposedApi: true,
       rightClickSelectsWord: true, macOptionClickForcesSelection: true,
@@ -174,7 +174,14 @@ export function FullscreenView({
       if (wsRef.current) { wsRef.current.onclose = null; wsRef.current.close() }
       term.dispose()
     }
-  }, [currentIdx, sessionName, prefs.theme, prefs.terminal.font_size, prefs.terminal.font_family, prefs.terminal.scrollback, currentTab?.windowIdx])
+  }, [currentIdx, sessionName, prefs.theme, prefs.terminal.font_family, prefs.terminal.scrollback, currentTab?.windowIdx])
+
+  // ─── Auto-focus on session change ─────────────────────
+  useEffect(() => {
+    setTimeout(() => {
+      termRef.current?.focus()
+    }, 150)
+  }, [currentIdx])
 
   // ─── Keyboard navigation ──────────────────────────────
   useEffect(() => {
