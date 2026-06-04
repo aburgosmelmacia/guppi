@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -43,6 +44,20 @@ import (
 	"github.com/ekristen/guppi/pkg/ws"
 )
 
+
+type sessionSummaryCacheEntry struct {
+	Summary   string
+	CreatedAt time.Time
+}
+
+var sessionSummaryCache = struct {
+	sync.Mutex
+	items    map[string]sessionSummaryCacheEntry
+	inflight map[string]chan struct{}
+}{
+	items:    make(map[string]sessionSummaryCacheEntry),
+	inflight: make(map[string]chan struct{}),
+}
 
 type Options struct {
 	Port            int
@@ -252,11 +267,50 @@ func Run(ctx context.Context, opts *Options) error {
 		// Session summary via LLM
 		r.Get("/session/summarize", func(w http.ResponseWriter, r *http.Request) {
 			name := r.URL.Query().Get("name")
-			logrus.WithField("session", name).Info("summarize: request received")
+			force := r.URL.Query().Get("force") == "1" || r.URL.Query().Get("force") == "true"
+			logrus.WithFields(logrus.Fields{"session": name, "force": force}).Info("summarize: request received")
 			if name == "" {
 				http.Error(w, "name is required", http.StatusBadRequest)
 				return
 			}
+
+			if !force {
+				for {
+					sessionSummaryCache.Lock()
+					cached, ok := sessionSummaryCache.items[name]
+					if ok {
+						sessionSummaryCache.Unlock()
+						w.Header().Set("Content-Type", "application/json")
+						json.NewEncoder(w).Encode(map[string]interface{}{
+							"summary": cached.Summary,
+							"cached":  true,
+							"created": cached.CreatedAt.Format(time.RFC3339),
+						})
+						return
+					}
+					ch, generating := sessionSummaryCache.inflight[name]
+					if !generating {
+						ch = make(chan struct{})
+						sessionSummaryCache.inflight[name] = ch
+						sessionSummaryCache.Unlock()
+						defer func() {
+							sessionSummaryCache.Lock()
+							delete(sessionSummaryCache.inflight, name)
+							close(ch)
+							sessionSummaryCache.Unlock()
+						}()
+						break
+					}
+					sessionSummaryCache.Unlock()
+					select {
+					case <-ch:
+						continue
+					case <-r.Context().Done():
+						return
+					}
+				}
+			}
+
 			cfg := summarize.DefaultConfig()
 			logrus.WithField("api_key_set", cfg.APIKey != "").Info("summarize: config loaded")
 			if cfg.APIKey == "" {
@@ -278,8 +332,13 @@ func Run(ctx context.Context, opts *Options) error {
 				json.NewEncoder(w).Encode(map[string]string{"summary": "", "error": err.Error()})
 				return
 			}
+
+			sessionSummaryCache.Lock()
+			sessionSummaryCache.items[name] = sessionSummaryCacheEntry{Summary: summary, CreatedAt: time.Now()}
+			sessionSummaryCache.Unlock()
+
 			w.Header().Set("Content-Type", "application/json")
-			json.NewEncoder(w).Encode(map[string]string{"summary": summary})
+			json.NewEncoder(w).Encode(map[string]interface{}{"summary": summary, "cached": false})
 		})
 
 		// Capture pane content for context panel

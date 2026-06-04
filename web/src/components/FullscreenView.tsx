@@ -29,7 +29,12 @@ interface FullscreenViewProps {
   getSessionActivity: (session: string) => ActivitySnapshot | undefined
 }
 
-// ─── Component (memoized to prevent re-mount on parent re-renders) ─
+// Keep summary state outside React so re-renders/remounts cannot trigger re-generation.
+const globalSummaryCache = new Map<string, string>()
+const globalLoadingSessions = new Set<string>()
+const globalPreloadedSessions = new Set<string>()
+
+// ─── Component ────────────────────────────────────────────
 export function FullscreenView({
   tabs, initialIndex, sessions, onExit,
   getSessionEvents, getSessionActivity,
@@ -45,16 +50,13 @@ export function FullscreenView({
   const [summary, setSummary] = useState<string>('')
   const [summaryLoading, setSummaryLoading] = useState(false)
   const [summaryError, setSummaryError] = useState<string | null>(null)
-  const summaryCache = useRef<Map<string, string>>(new Map())
-  const loadingSessions = useRef<Set<string>>(new Set())
-  const preloadedRef = useRef(false)
 
   // ─── Fetch AI summary (cached per session) ─────────────
   const fetchSummary = async (name: string, force = false) => {
     if (!name) return
-    if (!force && summaryCache.current.has(name)) return  // already cached
-    if (loadingSessions.current.has(name)) return        // already loading
-    loadingSessions.current.add(name)
+    if (!force && globalSummaryCache.has(name)) return  // already cached
+    if (globalLoadingSessions.has(name)) return          // already loading
+    globalLoadingSessions.add(name)
     if (name === sessionName) {
       setSummaryLoading(true)
       setSummaryError(null)
@@ -62,7 +64,9 @@ export function FullscreenView({
     try {
       const controller = new AbortController()
       const timeout = setTimeout(() => controller.abort(), 35000)
-      const res = await fetch(`/api/session/summarize?name=${encodeURIComponent(name)}`, {
+      const qs = new URLSearchParams({ name })
+      if (force) qs.set('force', '1')
+      const res = await fetch(`/api/session/summarize?${qs.toString()}`, {
         signal: controller.signal,
         credentials: 'include',
       })
@@ -71,7 +75,7 @@ export function FullscreenView({
       const data = await res.json()
       if (data.error) throw new Error(data.error)
       if (!data.summary) throw new Error('Empty summary')
-      summaryCache.current.set(name, data.summary)
+      globalSummaryCache.set(name, data.summary)
       if (name === sessionName) {
         setSummary(data.summary)
         setSummaryError(null)
@@ -85,20 +89,21 @@ export function FullscreenView({
         }
       }
     } finally {
-      loadingSessions.current.delete(name)
+      globalLoadingSessions.delete(name)
       if (name === sessionName) setSummaryLoading(false)
     }
   }
 
   // Preload summaries for all tabs in background (concurrent, limited)
   useEffect(() => {
-    if (preloadedRef.current) return
-    preloadedRef.current = true
     const load = async () => {
       const names = tabs.map(t => t.sessionName).filter(Boolean)
       for (const name of names) {
-        fetchSummary(name)
-        await new Promise(r => setTimeout(r, 300))
+        if (!globalPreloadedSessions.has(name)) {
+          globalPreloadedSessions.add(name)
+          fetchSummary(name)
+          await new Promise(r => setTimeout(r, 300))
+        }
       }
     }
     load()
@@ -108,7 +113,7 @@ export function FullscreenView({
   // Show summary on session change (from cache or regenerate)
   useEffect(() => {
     if (!sessionName) return
-    const cached = summaryCache.current.get(sessionName)
+    const cached = globalSummaryCache.get(sessionName)
     if (cached) {
       setSummary(cached)
       setSummaryError(null)
@@ -333,7 +338,7 @@ export function FullscreenView({
                 animation: 'pulse 1.5s ease-in-out infinite' }} />
             )}
             <span style={{ flex: 1 }} />
-            <button onClick={() => { summaryCache.current.delete(sessionName); fetchSummary(sessionName) }}
+            <button onClick={() => { globalSummaryCache.delete(sessionName); fetchSummary(sessionName, true) }}
               disabled={summaryLoading}
               style={{
                 background: 'var(--secondary)', border: '1px solid var(--border)',
@@ -356,7 +361,7 @@ export function FullscreenView({
               <div style={{ fontSize: 12, color: 'var(--destructive)' }}>
                 Error: {summaryError}
                 <div style={{ marginTop: 8 }}>
-                  <button onClick={() => { summaryCache.current.delete(sessionName); fetchSummary(sessionName) }}
+                  <button onClick={() => { globalSummaryCache.delete(sessionName); fetchSummary(sessionName, true) }}
                     style={{
                       background: 'var(--secondary)', border: '1px solid var(--border)',
                       borderRadius: 4, cursor: 'pointer', padding: '4px 12px',
