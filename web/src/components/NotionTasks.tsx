@@ -168,12 +168,14 @@ export function NotionTasks() {
 
       for (let d = 0; d < spanDays; d++) {
         const date = addDays(start, d)
-        // Skip past days (before today)
-        if (date < today) continue
+        // Don't skip past days — show them with overdue styling
+        const overdue = date < today
 
         const label = dayLabel(date)
         let group = groups.find(g => g.date === date)
         if (!group) { group = { label, date, tasks: [] }; groups.push(group) }
+        // Stamp overdue flag on the group if any task fell before today
+        if (overdue && !(group as any)._overdue) (group as any)._overdue = true
 
         if (!seen.get(date)) seen.set(date, new Set())
         if (!seen.get(date)!.has(task.id)) {
@@ -261,11 +263,18 @@ export function NotionTasks() {
             <div key={group.date || group.label}>
               {/* Day header */}
               <div style={{
-                fontSize: 13, fontWeight: 700, color: 'var(--muted-foreground)',
+                fontSize: 13, fontWeight: 700, color: (group as any)._overdue ? 'var(--destructive)' : 'var(--muted-foreground)',
                 padding: '4px 0', marginBottom: 6,
                 borderBottom: '1px solid var(--border)',
+                background: (group as any)._overdue ? 'color-mix(in oklch, var(--destructive) 4%, transparent)' : 'transparent',
+                borderRadius: (group as any)._overdue ? 4 : 0,
+                paddingLeft: (group as any)._overdue ? 6 : 0,
+                paddingRight: (group as any)._overdue ? 6 : 0,
               }}>
                 {group.label}
+                {(group as any)._overdue && (
+                  <span style={{ marginLeft: 6, fontSize: 11, fontWeight: 600, color: 'var(--destructive)' }}>⚠ vencido</span>
+                )}
                 <span style={{ marginLeft: 8, fontWeight: 400, fontSize: 11, color: 'var(--muted-foreground)' }}>
                   {group.tasks.length} {group.tasks.length === 1 ? 'tarea' : 'tareas'}
                   {' \u00B7 '}
