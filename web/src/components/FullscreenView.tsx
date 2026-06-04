@@ -70,7 +70,12 @@ export function FullscreenView({
     termRef.current = term
 
     term.open(container)
-    setTimeout(() => { try { fitAddon.fit() } catch {} }, 50)
+    // Resize observer to keep terminal filling the container
+    const resizeObserver = new ResizeObserver(() => {
+      try { fitAddon.fit() } catch {}
+    })
+    resizeObserver.observe(container)
+    setTimeout(() => { try { fitAddon.fit() } catch {} }, 200)
 
     const cols = term.cols || 80
     const rows = term.rows || 24
@@ -145,6 +150,11 @@ export function FullscreenView({
 
     // Custom key handler
     term.attachCustomKeyEventHandler((e) => {
+      // Let Alt+Arrow pass through for navigation
+      if (e.altKey && !e.metaKey && !e.ctrlKey && (e.key === 'ArrowRight' || e.key === 'ArrowLeft') && e.type === 'keydown') {
+        e.preventDefault()
+        return false
+      }
       if ((e.metaKey || e.ctrlKey) && e.key === 'c' && e.type === 'keydown') {
         const sel = term.getSelection()
         if (sel) { navigator.clipboard?.writeText(sel); term.clearSelection(); return false }
@@ -153,6 +163,7 @@ export function FullscreenView({
     })
 
     return () => {
+      resizeObserver.disconnect()
       document.removeEventListener('paste', onPaste, true)
       if (wsRef.current) { wsRef.current.onclose = null; wsRef.current.close() }
       term.dispose()
@@ -210,9 +221,9 @@ export function FullscreenView({
 
   // ─── Render ───────────────────────────────────────────
   return (
-    <div className="flex-1 flex flex-col overflow-hidden" style={{ background: 'var(--background)' }}>
+    <div className="flex-1 flex flex-col" style={{ background: 'var(--background)', height: '100%', position: 'relative' }}>
       {/* Terminal area */}
-      <div ref={containerRef} className="flex-1" style={{ minHeight: 0, padding: 2 }} />
+      <div ref={containerRef} style={{ flex: 1, minHeight: 0, width: '100%', padding: 2, overflow: 'hidden' }} />
 
       {/* Bottom indicator bar */}
       <div style={{
