@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useRef } from 'react'
 import { Sidebar } from './components/Sidebar'
 import { Terminal } from './components/Terminal'
 import { Overview } from './components/Overview'
-import { FullscreenView } from './components/FullscreenView'
+import { FullscreenView, type TabInfo } from './components/FullscreenView'
 import { TabbedView } from './components/TabbedView'
 import { NotionTasks } from './components/NotionTasks'
 import { QuickSwitcher } from './components/QuickSwitcher'
@@ -485,6 +485,8 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
               const tabInfos = storedTabs.map((t: any) => {
                 const pane = t.panes?.[0]
                 const sn = pane?.sessionName || ''
+                // Skip tabs with empty panes
+                if (!sn) return null
                 const events = getSessionEvents(sn)
                 return {
                   id: t.id,
@@ -495,7 +497,7 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
                   hasError: events.some(e => e.status === 'error'),
                   active: events.some(e => e.status === 'active'),
                 }
-              })
+              }).filter(Boolean) as TabInfo[]
               return (
                 <FullscreenView
                   tabs={tabInfos}

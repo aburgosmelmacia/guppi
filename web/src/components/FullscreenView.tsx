@@ -11,7 +11,7 @@ import { uploadFile } from '../hooks/useTerminal'
 import '@xterm/xterm/css/xterm.css'
 
 // ─── Types ────────────────────────────────────────────────
-interface TabInfo {
+export interface TabInfo {
   id: string
   name: string
   sessionName: string
@@ -20,7 +20,6 @@ interface TabInfo {
   hasError: boolean
   active: boolean
 }
-
 interface FullscreenViewProps {
   tabs: TabInfo[]
   initialIndex: number
@@ -228,9 +227,13 @@ export function FullscreenView({
 
   // ─── Render ───────────────────────────────────────────
   return (
-    <div className="flex-1 flex flex-col" style={{ background: 'var(--background)', height: '100%', position: 'relative' }}>
-      {/* Terminal area */}
-      <div ref={containerRef} style={{ flex: 1, minHeight: 0, width: '100%', padding: 2, overflow: 'hidden' }} />
+    <div className="flex-1 flex flex-col items-center" style={{ background: 'var(--background)', overflow: 'hidden' }}>
+      {/* Terminal area — centered, 60% width, full height */}
+      <div ref={containerRef} style={{
+        width: '60%', maxWidth: 900, minWidth: 400,
+        flex: 1, minHeight: 0, padding: 2,
+        overflow: 'hidden',
+      }} />
 
       {/* Bottom indicator bar */}
       <div style={{
