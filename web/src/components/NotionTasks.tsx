@@ -80,6 +80,7 @@ export function NotionTasks() {
   const [starting, setStarting] = useState<string | null>(null)
   const [rawTasks, setRawTasks] = useState<EnrichedTask[]>([])
   const [error, setError] = useState<string | null>(null)
+  const [openSessions, setOpenSessions] = useState<Set<string>>(new Set())
 
   const fetchTasks = async () => {
     setLoading(true)
@@ -136,6 +137,17 @@ export function NotionTasks() {
   }
 
   useEffect(() => { fetchTasks() }, [])
+
+  // Fetch open sessions to show which tasks are active
+  const fetchSessions = async () => {
+    try {
+      const res = await fetch('/api/sessions')
+      if (!res.ok) return
+      const sessions: Array<{ name: string }> = await res.json()
+      setOpenSessions(new Set(sessions.map(s => s.name)))
+    } catch {}
+  }
+  useEffect(() => { fetchSessions(); const iv = setInterval(fetchSessions, 10000); return () => clearInterval(iv) }, [])
 
   // ─── Build day groups ─────────────────────────────────
   const dayGroups = useMemo<DayGroup[]>(() => {
@@ -239,7 +251,7 @@ export function NotionTasks() {
         body: JSON.stringify({ task_id: task.task_id, title: task.title }),
       })
       if (res.ok) {
-        window.location.href = '/split'
+        fetchSessions() // refresh session list
       }
     } catch {}
     setStarting(null)
@@ -321,6 +333,14 @@ export function NotionTasks() {
                           <span style={{ fontSize:11, color:'var(--primary)', fontWeight:600, whiteSpace:'nowrap' }}>
                             {task.task_id}
                           </span>
+                          {openSessions.has(task.task_id) && (
+                            <span style={{
+                              fontSize: 9, fontWeight: 700,
+                              color: '#000', background: 'var(--success)',
+                              borderRadius: 3, padding: '1px 4px',
+                              whiteSpace: 'nowrap',
+                            }}>ABIERTA</span>
+                          )}
                           <span style={{
                             fontSize:12, color:'var(--foreground)', fontWeight:600,
                             whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis',
