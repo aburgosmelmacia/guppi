@@ -70,12 +70,19 @@ export function FullscreenView({
     termRef.current = term
 
     term.open(container)
-    // Resize observer to keep terminal filling the container
-    const resizeObserver = new ResizeObserver(() => {
-      try { fitAddon.fit() } catch {}
-    })
+    // Fit immediately and on any container resize
+    const doFit = () => {
+      if (container.clientWidth > 0 && container.clientHeight > 0) {
+        try { fitAddon.fit() } catch {}
+      }
+    }
+    doFit()
+    requestAnimationFrame(doFit)
+    setTimeout(doFit, 100)
+    setTimeout(doFit, 300)
+    setTimeout(doFit, 600)
+    const resizeObserver = new ResizeObserver(doFit)
     resizeObserver.observe(container)
-    setTimeout(() => { try { fitAddon.fit() } catch {} }, 200)
 
     const cols = term.cols || 80
     const rows = term.rows || 24
