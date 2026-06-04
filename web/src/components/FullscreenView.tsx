@@ -45,12 +45,13 @@ export function FullscreenView({
   const [summary, setSummary] = useState<string>('')
   const [summaryLoading, setSummaryLoading] = useState(false)
   const [summaryError, setSummaryError] = useState<string | null>(null)
-  const fetchedForRef = useRef<string>('')
+  const summaryCache = useRef<Map<string, string>>(new Map())
 
-  // ─── Fetch AI summary (only once per session) ──────────
-  const fetchSummary = async (name: string) => {
-    if (!name || fetchedForRef.current === name) return
-    fetchedForRef.current = name
+  // ─── Fetch AI summary (cached per session) ─────────────
+  const fetchSummary = async (name: string, force = false) => {
+    if (!name) return
+    if (!force && summaryCache.current.has(name)) return
+    if (summaryLoading) return
     setSummaryLoading(true)
     setSummaryError(null)
     try {
@@ -66,23 +67,49 @@ export function FullscreenView({
       const data = await res.json()
       if (data.error) throw new Error(data.error)
       if (!data.summary) throw new Error('Empty summary')
-      setSummary(data.summary)
-      setSummaryError(null)
+      summaryCache.current.set(name, data.summary)
+      if (name === sessionName) {
+        setSummary(data.summary)
+        setSummaryError(null)
+      }
     } catch (e: any) {
-      if (e.name === 'AbortError') {
-        setSummaryError('Timeout — el modelo tardó demasiado')
-      } else {
-        setSummaryError(e.message || 'Error')
+      if (name === sessionName) {
+        if (e.name === 'AbortError') {
+          setSummaryError('Timeout — el modelo tardó demasiado')
+        } else {
+          setSummaryError(e.message || 'Error')
+        }
       }
     } finally {
-      setSummaryLoading(false)
+      if (name === sessionName) setSummaryLoading(false)
     }
   }
 
-  // Trigger summary fetch when session changes (Alt+Arrow / Alt+number)
+  // Preload summaries for all tabs in background
   useEffect(() => {
-    if (sessionName) { fetchedForRef.current = ''; fetchSummary(sessionName) }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    const load = async () => {
+      for (const tab of tabs) {
+        if (tab.sessionName) {
+          fetchSummary(tab.sessionName)
+          await new Promise(r => setTimeout(r, 200)) // stagger requests
+        }
+      }
+    }
+    load()
+  }, [])
+
+  // Show summary on session change (from cache or regenerate)
+  useEffect(() => {
+    if (!sessionName) return
+    const cached = summaryCache.current.get(sessionName)
+    if (cached) {
+      setSummary(cached)
+      setSummaryError(null)
+      setSummaryLoading(false)
+    } else {
+      setSummary('')
+      fetchSummary(sessionName)
+    }
   }, [currentIdx])
 
   // ─── Connect terminal ─────────────────────────────────
@@ -299,7 +326,7 @@ export function FullscreenView({
                 animation: 'pulse 1.5s ease-in-out infinite' }} />
             )}
             <span style={{ flex: 1 }} />
-            <button onClick={() => { fetchedForRef.current = ''; fetchSummary(sessionName) }}
+            <button onClick={() => { summaryCache.current.delete(sessionName); fetchSummary(sessionName) }}
               disabled={summaryLoading}
               style={{
                 background: 'var(--secondary)', border: '1px solid var(--border)',
@@ -322,7 +349,7 @@ export function FullscreenView({
               <div style={{ fontSize: 12, color: 'var(--destructive)' }}>
                 Error: {summaryError}
                 <div style={{ marginTop: 8 }}>
-                  <button onClick={() => { fetchedForRef.current = ''; fetchSummary(sessionName) }}
+                  <button onClick={() => { summaryCache.current.delete(sessionName); fetchSummary(sessionName) }}
                     style={{
                       background: 'var(--secondary)', border: '1px solid var(--border)',
                       borderRadius: 4, cursor: 'pointer', padding: '4px 12px',
