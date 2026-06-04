@@ -72,6 +72,16 @@ function saveTabs(tabs: TabDef[]) {
 
 function makeId(): string { return Math.random().toString(36).slice(2, 10) }
 
+function getCachedTaskTitle(taskId: string): string {
+  try { return localStorage.getItem('guppi:notion-title:' + taskId) || '' } catch { return '' }
+}
+
+function formatSessionLabel(sessionName: string, windowIdx?: number | null): string {
+  const title = getCachedTaskTitle(sessionName)
+  const base = title ? `${sessionName} — ${title}` : sessionName
+  return windowIdx != null ? `${base}:${windowIdx}` : base
+}
+
 // deriveTabName builds a display name from the pane assignments
 function deriveTabName(tab: TabDef, sessions: Session[]): string {
   const names: string[] = []
@@ -79,10 +89,10 @@ function deriveTabName(tab: TabDef, sessions: Session[]): string {
   for (const p of tab.panes) {
     if (!p.sessionName) continue
     const session = sessions.find(s => s.name === p.sessionName)
-    let label = p.sessionName
+    let label = formatSessionLabel(p.sessionName, p.windowIdx)
     if (p.windowIdx != null && session) {
       const win = session.windows?.find(w => w.index === p.windowIdx)
-      if (win) label = win.name
+      if (win && !getCachedTaskTitle(p.sessionName)) label = win.name
     }
     if (!seen.has(label)) {
       seen.add(label)
@@ -446,7 +456,7 @@ export function TabbedView({ sessions, onNavigateSplit, onFullscreen, getSession
       const lbl = document.createElement('span')
       lbl.style.cssText = 'font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap'
       const displayName = pane.sessionName
-        ? (pane.windowIdx != null ? `${pane.sessionName}:${pane.windowIdx}` : pane.sessionName)
+        ? formatSessionLabel(pane.sessionName, pane.windowIdx)
         : '(vacío)'
 
       // Look up Notion page ID for this session
@@ -688,15 +698,20 @@ export function TabbedView({ sessions, onNavigateSplit, onFullscreen, getSession
         return
       }
 
-      // Alt+Shift+Arrow → move focus between panes within the active tab
+      // Alt+Shift+Arrow → move focus between all open panes in the active split grid.
+      // Skip empty cells/missing terminals and wrap until a real pane is found.
       if (e.altKey && e.shiftKey && !e.metaKey && !e.ctrlKey && activeTab &&
           (e.key === 'ArrowRight' || e.key === 'ArrowLeft' || e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
         const cols = activeTab.cols
         const rows = activeTab.rows
-        if (cols <= 1 && rows <= 1) return // single cell, nothing to navigate
-
-        // Find which pane currently has focus
         const cells = getCells(activeTab)
+        if (cells.length <= 1) return
+
+        const isOpenPane = (idx: number) => {
+          const cell = cells[idx]
+          return !!cell?.sessionName && !!livePanesRef.current.get(cell.id)
+        }
+
         let focusedIdx = -1
         for (let i = 0; i < cells.length; i++) {
           const lp = livePanesRef.current.get(cells[i].id)
@@ -705,27 +720,26 @@ export function TabbedView({ sessions, onNavigateSplit, onFullscreen, getSession
             break
           }
         }
-        if (focusedIdx < 0) return // no pane focused
 
-        const row = Math.floor(focusedIdx / cols)
-        const col = focusedIdx % cols
-        let newRow = row, newCol = col
+        // If focus is outside any pane, start from the first open pane.
+        if (focusedIdx < 0) focusedIdx = cells.findIndex((_, i) => isOpenPane(i))
+        if (focusedIdx < 0) return
 
-        switch (e.key) {
-          case 'ArrowRight': newCol = (col + 1) % cols; break
-          case 'ArrowLeft':  newCol = (col - 1 + cols) % cols; break
-          case 'ArrowDown':  newRow = (row + 1) % rows; break
-          case 'ArrowUp':    newRow = (row - 1 + rows) % rows; break
-        }
+        const openIndexes = cells.map((_, i) => i).filter(isOpenPane)
+        if (openIndexes.length <= 1) return
 
-        const targetIdx = newRow * cols + newCol
-        if (targetIdx !== focusedIdx && targetIdx < cells.length) {
-          const targetCell = cells[targetIdx]
-          const targetLp = livePanesRef.current.get(targetCell.id)
-          if (targetLp && targetCell.sessionName) {
-            e.preventDefault()
-            targetLp.term.focus()
-          }
+        const currentOpenPos = openIndexes.includes(focusedIdx)
+          ? openIndexes.indexOf(focusedIdx)
+          : 0
+        const forward = e.key === 'ArrowRight' || e.key === 'ArrowDown'
+        const targetOpenPos = forward
+          ? (currentOpenPos + 1) % openIndexes.length
+          : (currentOpenPos - 1 + openIndexes.length) % openIndexes.length
+        const targetIdx = openIndexes[targetOpenPos]
+        const targetLp = livePanesRef.current.get(cells[targetIdx].id)
+        if (targetLp) {
+          e.preventDefault()
+          targetLp.term.focus()
         }
         return
       }

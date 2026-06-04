@@ -487,10 +487,13 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
                   const sn = pane?.sessionName || ''
                   if (!sn) return null
                   const events = getSessionEvents(sn)
+                  let taskTitle = ''
+                  try { taskTitle = localStorage.getItem('guppi:notion-title:' + sn) || '' } catch {}
                   return {
                     id: t.id,
-                    name: t.customName || sn || 'New tab',
+                    name: t.customName || (taskTitle ? `${sn} — ${taskTitle}` : sn) || 'New tab',
                     sessionName: sn,
+                    taskTitle,
                     windowIdx: pane?.windowIdx ?? null,
                     needsAttention: events.some((e: any) => e.status === 'waiting'),
                     hasError: events.some((e: any) => e.status === 'error'),

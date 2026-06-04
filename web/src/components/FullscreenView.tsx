@@ -15,6 +15,7 @@ export interface TabInfo {
   id: string
   name: string
   sessionName: string
+  taskTitle?: string
   windowIdx: number | null
   needsAttention: boolean
   hasError: boolean
@@ -67,7 +68,9 @@ export function FullscreenView({
     try {
       const controller = new AbortController()
       const timeout = setTimeout(() => controller.abort(), 35000)
+      const currentTitle = tabs.find(t => t.sessionName === name)?.taskTitle || ''
       const qs = new URLSearchParams({ name })
+      if (currentTitle) qs.set('title', currentTitle)
       if (force) qs.set('force', '1')
       const res = await fetch(`/api/session/summarize?${qs.toString()}`, {
         signal: controller.signal,

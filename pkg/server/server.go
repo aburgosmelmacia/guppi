@@ -46,6 +46,7 @@ import (
 
 type sessionSummaryCacheEntry struct {
 	Summary   string
+	Title     string
 	CreatedAt time.Time
 }
 
@@ -266,8 +267,9 @@ func Run(ctx context.Context, opts *Options) error {
 		// Session summary via LLM
 		r.Get("/session/summarize", func(w http.ResponseWriter, r *http.Request) {
 			name := r.URL.Query().Get("name")
+			title := strings.TrimSpace(r.URL.Query().Get("title"))
 			force := r.URL.Query().Get("force") == "1" || r.URL.Query().Get("force") == "true"
-			logrus.WithFields(logrus.Fields{"session": name, "force": force}).Info("summarize: request received")
+			logrus.WithFields(logrus.Fields{"session": name, "title": title, "force": force}).Info("summarize: request received")
 			if name == "" {
 				http.Error(w, "name is required", http.StatusBadRequest)
 				return
@@ -277,7 +279,7 @@ func Run(ctx context.Context, opts *Options) error {
 				for {
 					sessionSummaryCache.Lock()
 					cached, ok := sessionSummaryCache.items[name]
-					if ok {
+					if ok && cached.Title == title {
 						sessionSummaryCache.Unlock()
 						w.Header().Set("Content-Type", "application/json")
 						json.NewEncoder(w).Encode(map[string]interface{}{
@@ -325,7 +327,11 @@ func Run(ctx context.Context, opts *Options) error {
 			}
 			ctx, cancel := context.WithTimeout(r.Context(), cfg.Timeout)
 			defer cancel()
-			summary, err := cfg.SummarizeSession(ctx, name, content)
+			taskName := name
+			if title != "" {
+				taskName = name + " — " + title
+			}
+			summary, err := cfg.SummarizeSession(ctx, taskName, content)
 			if err != nil {
 				w.Header().Set("Content-Type", "application/json")
 				json.NewEncoder(w).Encode(map[string]string{"summary": "", "error": err.Error()})
@@ -333,7 +339,7 @@ func Run(ctx context.Context, opts *Options) error {
 			}
 
 			sessionSummaryCache.Lock()
-			sessionSummaryCache.items[name] = sessionSummaryCacheEntry{Summary: summary, CreatedAt: time.Now()}
+			sessionSummaryCache.items[name] = sessionSummaryCacheEntry{Summary: summary, Title: title, CreatedAt: time.Now()}
 			sessionSummaryCache.Unlock()
 
 			w.Header().Set("Content-Type", "application/json")

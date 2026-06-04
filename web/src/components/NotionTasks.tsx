@@ -127,9 +127,12 @@ export function NotionTasks() {
         return { id: page.id, task_id, title, status, planStart, planEnd, urgency, difficulty, difficultyVal, estimatedHours }
       })
       setRawTasks(mapped)
-      // Cache all task page IDs so pane headers can link to Notion
+      // Cache task metadata so pane headers/summaries can show Notion context.
       for (const t of mapped) {
-        try { localStorage.setItem('guppi:notion:' + t.task_id, t.id) } catch {}
+        try {
+          localStorage.setItem('guppi:notion:' + t.task_id, t.id)
+          if (t.title) localStorage.setItem('guppi:notion-title:' + t.task_id, t.title)
+        } catch {}
       }
       console.log('[NotionTasks] received', mapped.length, 'tasks, first 3 planStarts:', mapped.slice(0,3).map(t => t.planStart), 'today tasks:', mapped.filter(t => t.planStart === '2026-06-01' || (t.planStart <= '2026-06-01' && t.planEnd >= '2026-06-01')).map(t => t.task_id))
     } catch (e: any) {
@@ -255,8 +258,11 @@ export function NotionTasks() {
         body: JSON.stringify({ task_id: task.task_id, title: task.title }),
       })
       if (res.ok) {
-        // Store page ID so TabbedView can link to Notion
-        try { localStorage.setItem('guppi:notion:' + task.task_id, task.id) } catch {}
+        // Store task metadata so TabbedView/Fullscreen summaries can show context.
+        try {
+          localStorage.setItem('guppi:notion:' + task.task_id, task.id)
+          if (task.title) localStorage.setItem('guppi:notion-title:' + task.task_id, task.title)
+        } catch {}
         fetchSessions()
       }
     } catch {}
