@@ -475,40 +475,35 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
               sessionNeedsAttention={sessionNeedsAttention}
             />
           ) : currentView === 'fullscreen' ? (
-            (() => {
-              // Build tab list from localStorage
-              let storedTabs: any[] = []
-              try {
-                const raw = localStorage.getItem('guppi:tabs')
-                if (raw) storedTabs = JSON.parse(raw)
-              } catch {}
-              const tabInfos = storedTabs.map((t: any) => {
-                const pane = t.panes?.[0]
-                const sn = pane?.sessionName || ''
-                // Skip tabs with empty panes
-                if (!sn) return null
-                const events = getSessionEvents(sn)
-                return {
-                  id: t.id,
-                  name: t.customName || sn || 'New tab',
-                  sessionName: sn,
-                  windowIdx: pane?.windowIdx ?? null,
-                  needsAttention: events.some(e => e.status === 'waiting'),
-                  hasError: events.some(e => e.status === 'error'),
-                  active: events.some(e => e.status === 'active'),
-                }
-              }).filter(Boolean) as TabInfo[]
-              return (
-                <FullscreenView
-                  tabs={tabInfos}
-                  initialIndex={fullscreenTabIdx}
-                  sessions={sessions}
-                  onExit={() => navigateTo(null)}
-                  getSessionEvents={getSessionEvents}
-                  getSessionActivity={getSessionActivity}
-                />
-              )
-            })()
+            <FullscreenView
+              tabs={(() => {
+                let storedTabs: any[] = []
+                try {
+                  const raw = localStorage.getItem('guppi:tabs')
+                  if (raw) storedTabs = JSON.parse(raw)
+                } catch {}
+                return storedTabs.map((t: any) => {
+                  const pane = t.panes?.[0]
+                  const sn = pane?.sessionName || ''
+                  if (!sn) return null
+                  const events = getSessionEvents(sn)
+                  return {
+                    id: t.id,
+                    name: t.customName || sn || 'New tab',
+                    sessionName: sn,
+                    windowIdx: pane?.windowIdx ?? null,
+                    needsAttention: events.some((e: any) => e.status === 'waiting'),
+                    hasError: events.some((e: any) => e.status === 'error'),
+                    active: events.some((e: any) => e.status === 'active'),
+                  }
+                }).filter(Boolean) as TabInfo[]
+              })()}
+              initialIndex={fullscreenTabIdx}
+              sessions={sessions}
+              onExit={() => navigateTo(null)}
+              getSessionEvents={getSessionEvents}
+              getSessionActivity={getSessionActivity}
+            />
           ) : currentView === 'setup' ? (
             <Setup onComplete={() => navigateTo(null)} />
           ) : currentView === 'settings' ? (

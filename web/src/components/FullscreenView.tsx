@@ -29,7 +29,7 @@ interface FullscreenViewProps {
   getSessionActivity: (session: string) => ActivitySnapshot | undefined
 }
 
-// ─── Component ────────────────────────────────────────────
+// ─── Component (memoized to prevent re-mount on parent re-renders) ─
 export function FullscreenView({
   tabs, initialIndex, sessions, onExit,
   getSessionEvents, getSessionActivity,
@@ -47,12 +47,13 @@ export function FullscreenView({
   const [summaryError, setSummaryError] = useState<string | null>(null)
   const summaryCache = useRef<Map<string, string>>(new Map())
   const loadingSessions = useRef<Set<string>>(new Set())
+  const preloadedRef = useRef(false)
 
   // ─── Fetch AI summary (cached per session) ─────────────
   const fetchSummary = async (name: string, force = false) => {
     if (!name) return
-    if (!force && summaryCache.current.has(name)) return
-    if (loadingSessions.current.has(name)) return
+    if (!force && summaryCache.current.has(name)) return  // already cached
+    if (loadingSessions.current.has(name)) return        // already loading
     loadingSessions.current.add(name)
     if (name === sessionName) {
       setSummaryLoading(true)
@@ -91,6 +92,8 @@ export function FullscreenView({
 
   // Preload summaries for all tabs in background (concurrent, limited)
   useEffect(() => {
+    if (preloadedRef.current) return
+    preloadedRef.current = true
     const load = async () => {
       const names = tabs.map(t => t.sessionName).filter(Boolean)
       for (const name of names) {
