@@ -45,14 +45,14 @@ export function FullscreenView({
   const [summary, setSummary] = useState<string>('')
   const [summaryLoading, setSummaryLoading] = useState(false)
   const [summaryError, setSummaryError] = useState<string | null>(null)
-  const lastContentRef = useRef<string>('')
+  const lastContentHashRef = useRef<string>('')
+  const regenerateTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
 
   // ─── Fetch AI summary ─────────────────────────────────
   const fetchSummary = async (name: string) => {
     if (!name) { setSummary(''); setSummaryError(null); return }
     setSummaryLoading(true)
     setSummaryError(null)
-    setSummary('')
     try {
       const controller = new AbortController()
       const timeout = setTimeout(() => controller.abort(), 35000)
@@ -67,7 +67,8 @@ export function FullscreenView({
       if (data.error) throw new Error(data.error)
       if (!data.summary) throw new Error('Empty summary')
       setSummary(data.summary)
-      lastContentRef.current = ''
+      setSummaryError(null)
+      lastContentHashRef.current = ''
     } catch (e: any) {
       if (e.name === 'AbortError') {
         setSummaryError('Timeout — el modelo tardó demasiado')
@@ -83,7 +84,7 @@ export function FullscreenView({
     if (sessionName) fetchSummary(sessionName)
   }, [sessionName])
 
-  // Auto-regenerate when content changes (poll every 15s)
+  // Auto-regenerate when content changes significantly (poll every 30s)
   useEffect(() => {
     if (!sessionName) return
     const iv = setInterval(async () => {
@@ -91,12 +92,17 @@ export function FullscreenView({
         const res = await fetch(`/api/session/capture?name=${encodeURIComponent(sessionName)}&lines=80`)
         if (!res.ok) return
         const data = await res.json()
-        if (data.content && data.content !== lastContentRef.current) {
-          lastContentRef.current = data.content
+        if (!data.content) return
+        // Hash: first 100 + last 100 chars to catch real changes, ignore clock noise
+        const hash = data.content.length + '|' + data.content.slice(0, 100) + data.content.slice(-100)
+        if (hash !== lastContentHashRef.current && lastContentHashRef.current !== '') {
+          lastContentHashRef.current = hash
           fetchSummary(sessionName)
+        } else if (lastContentHashRef.current === '') {
+          lastContentHashRef.current = hash
         }
       } catch {}
-    }, 15000)
+    }, 30000)
     return () => clearInterval(iv)
   }, [sessionName])
 
