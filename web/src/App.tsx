@@ -473,6 +473,7 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
           onSettings={navigateToSettings}
           onNewSession={openNewSessionModal}
           onSplit={() => navigateTo(null, 'split')}
+          onFocus={() => { setFullscreenTabIdx(0); navigateTo(null, 'fullscreen') }}
           onTasks={() => navigateTo(null, 'tasks')}
           onThemeToggle={() => {
             const next = prefs.theme === 'light' ? 'dark' : 'light'

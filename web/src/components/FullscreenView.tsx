@@ -331,16 +331,16 @@ export function FullscreenView({
   // ─── Keyboard navigation ──────────────────────────────
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      // Alt+Right → next
+      // Alt+Right → next pane (circular)
       if (e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey && e.key === 'ArrowRight') {
         e.preventDefault()
-        setCurrentIdx(i => Math.min(i + 1, tabs.length - 1))
+        if (tabs.length > 0) setCurrentIdx(i => (i + 1) % tabs.length)
         return
       }
-      // Alt+Left → prev
+      // Alt+Left → previous pane (circular)
       if (e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey && e.key === 'ArrowLeft') {
         e.preventDefault()
-        setCurrentIdx(i => Math.max(i - 1, 0))
+        if (tabs.length > 0) setCurrentIdx(i => (i - 1 + tabs.length) % tabs.length)
         return
       }
       // Alt+1..9 → jump

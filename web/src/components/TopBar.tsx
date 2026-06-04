@@ -13,6 +13,7 @@ interface TopBarProps {
   onSettings: () => void
   onNewSession?: () => void
   onSplit?: () => void
+  onFocus?: () => void
   onTasks?: () => void
   onThemeToggle?: () => void
   events: ToolEvent[]
@@ -36,6 +37,7 @@ export function TopBar({
   onSettings,
   onNewSession,
   onSplit,
+  onFocus,
   onTasks,
   onThemeToggle,
   events,
@@ -101,6 +103,27 @@ export function TopBar({
                 <path d="M8 2h8l2 2H6l2-2z" /><rect x="2" y="4" width="20" height="16" rx="2" /><line x1="6" y1="4" x2="6" y2="20" /><line x1="18" y1="4" x2="18" y2="20" />
               </svg>
               <span className="hidden sm:inline text-xs">Tabs</span>
+            </button>
+          )}
+          {onFocus && (
+            <button
+              onClick={() => onFocus()}
+              title="Focus"
+              className={cn(
+                'p-1.5 rounded transition-colors flex items-center gap-1',
+                currentView === 'fullscreen'
+                  ? 'bg-accent text-primary'
+                  : 'hover:bg-accent text-foreground',
+              )}
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M8 3H5a2 2 0 0 0-2 2v3" />
+                <path d="M16 3h3a2 2 0 0 1 2 2v3" />
+                <path d="M8 21H5a2 2 0 0 1-2-2v-3" />
+                <path d="M16 21h3a2 2 0 0 0 2-2v-3" />
+                <circle cx="12" cy="12" r="3" />
+              </svg>
+              <span className="hidden sm:inline text-xs">Focus</span>
             </button>
           )}
           {onTasks && (
