@@ -50,6 +50,9 @@ export function FullscreenView({
   const [summary, setSummary] = useState<string>('')
   const [summaryLoading, setSummaryLoading] = useState(false)
   const [summaryError, setSummaryError] = useState<string | null>(null)
+  const currentSessionRef = useRef(sessionName)
+  const previousSessionRef = useRef<string>('')
+  currentSessionRef.current = sessionName
 
   // ─── Fetch AI summary (cached per session) ─────────────
   const fetchSummary = async (name: string, force = false) => {
@@ -57,7 +60,7 @@ export function FullscreenView({
     if (!force && globalSummaryCache.has(name)) return  // already cached
     if (globalLoadingSessions.has(name)) return          // already loading
     globalLoadingSessions.add(name)
-    if (name === sessionName) {
+    if (name === currentSessionRef.current) {
       setSummaryLoading(true)
       setSummaryError(null)
     }
@@ -76,12 +79,12 @@ export function FullscreenView({
       if (data.error) throw new Error(data.error)
       if (!data.summary) throw new Error('Empty summary')
       globalSummaryCache.set(name, data.summary)
-      if (name === sessionName) {
+      if (name === currentSessionRef.current) {
         setSummary(data.summary)
         setSummaryError(null)
       }
     } catch (e: any) {
-      if (name === sessionName) {
+      if (name === currentSessionRef.current) {
         if (e.name === 'AbortError') {
           setSummaryError('Timeout')
         } else {
@@ -90,7 +93,7 @@ export function FullscreenView({
       }
     } finally {
       globalLoadingSessions.delete(name)
-      if (name === sessionName) setSummaryLoading(false)
+      if (name === currentSessionRef.current) setSummaryLoading(false)
     }
   }
 
@@ -110,8 +113,15 @@ export function FullscreenView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // Show summary on session change (from cache or regenerate)
+  // Show summary on session change and refresh the session being left in background.
   useEffect(() => {
+    const previous = previousSessionRef.current
+    if (previous && previous !== sessionName) {
+      globalSummaryCache.delete(previous)
+      fetchSummary(previous, true)
+    }
+    previousSessionRef.current = sessionName
+
     if (!sessionName) return
     const cached = globalSummaryCache.get(sessionName)
     if (cached) {
@@ -123,6 +133,20 @@ export function FullscreenView({
       fetchSummary(sessionName)
     }
   }, [currentIdx])
+
+  // When leaving focus mode, refresh the last viewed session without blocking navigation.
+  useEffect(() => {
+    return () => {
+      const name = currentSessionRef.current
+      if (!name) return
+      globalSummaryCache.delete(name)
+      const qs = new URLSearchParams({ name, force: '1' })
+      fetch(`/api/session/summarize?${qs.toString()}`, {
+        credentials: 'include',
+        keepalive: true,
+      }).catch(() => {})
+    }
+  }, [])
 
   // ─── Connect terminal ─────────────────────────────────
   useEffect(() => {
