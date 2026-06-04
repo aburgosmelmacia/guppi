@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { Sidebar } from './components/Sidebar'
 import { Terminal } from './components/Terminal'
 import { Overview } from './components/Overview'
@@ -400,6 +400,48 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
 
   const showingTerminal = currentView === 'session' && !!selectedSession
 
+  const fullscreenData = useMemo((): { tabs: TabInfo[]; initialIndex: number } => {
+    let storedTabs: any[] = []
+    try {
+      const raw = localStorage.getItem('guppi:tabs')
+      if (raw) storedTabs = JSON.parse(raw)
+    } catch {}
+
+    const items: TabInfo[] = []
+    let initialIndex = 0
+    let foundInitial = false
+
+    storedTabs.forEach((t: any, tabIdx: number) => {
+      const panes = Array.isArray(t.panes) ? t.panes : []
+      const splitName = t.customName || t.name || `Split ${tabIdx + 1}`
+      panes.forEach((pane: any, paneIdx: number) => {
+        const sn = pane?.sessionName || ''
+        if (!sn) return
+        let taskTitle = ''
+        try { taskTitle = localStorage.getItem('guppi:notion-title:' + sn) || '' } catch {}
+        const label = taskTitle ? `${sn} — ${taskTitle}` : sn
+        const suffix = pane.windowIdx != null ? `:${pane.windowIdx}` : ''
+        const events = getSessionEvents(sn)
+        if (tabIdx === fullscreenTabIdx && !foundInitial) {
+          initialIndex = items.length
+          foundInitial = true
+        }
+        items.push({
+          id: `${t.id || tabIdx}:${pane.id || paneIdx}`,
+          name: panes.length > 1 ? `${splitName} · ${label}${suffix}` : `${label}${suffix}`,
+          sessionName: sn,
+          taskTitle,
+          windowIdx: pane?.windowIdx ?? null,
+          needsAttention: events.some((e: any) => e.status === 'waiting'),
+          hasError: events.some((e: any) => e.status === 'error'),
+          active: events.some((e: any) => e.status === 'active'),
+        })
+      })
+    })
+
+    return { tabs: items, initialIndex: Math.max(0, Math.min(initialIndex, Math.max(0, items.length - 1))) }
+  }, [currentView, fullscreenTabIdx, getSessionEvents])
+
   return (
     <div className="flex flex-col h-dvh w-screen bg-background text-foreground relative">
       {helpOpen && <HelpModal onClose={() => setHelpOpen(false)} />}
@@ -476,32 +518,8 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
             />
           ) : currentView === 'fullscreen' ? (
             <FullscreenView
-              tabs={(() => {
-                let storedTabs: any[] = []
-                try {
-                  const raw = localStorage.getItem('guppi:tabs')
-                  if (raw) storedTabs = JSON.parse(raw)
-                } catch {}
-                return storedTabs.map((t: any) => {
-                  const pane = t.panes?.[0]
-                  const sn = pane?.sessionName || ''
-                  if (!sn) return null
-                  const events = getSessionEvents(sn)
-                  let taskTitle = ''
-                  try { taskTitle = localStorage.getItem('guppi:notion-title:' + sn) || '' } catch {}
-                  return {
-                    id: t.id,
-                    name: t.customName || (taskTitle ? `${sn} — ${taskTitle}` : sn) || 'New tab',
-                    sessionName: sn,
-                    taskTitle,
-                    windowIdx: pane?.windowIdx ?? null,
-                    needsAttention: events.some((e: any) => e.status === 'waiting'),
-                    hasError: events.some((e: any) => e.status === 'error'),
-                    active: events.some((e: any) => e.status === 'active'),
-                  }
-                }).filter(Boolean) as TabInfo[]
-              })()}
-              initialIndex={fullscreenTabIdx}
+              tabs={fullscreenData.tabs}
+              initialIndex={fullscreenData.initialIndex}
               sessions={sessions}
               onExit={() => navigateTo(null)}
               getSessionEvents={getSessionEvents}
