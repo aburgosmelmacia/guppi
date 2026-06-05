@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
+import { WebLinksAddon } from '@xterm/addon-web-links'
 import { type Session } from '../hooks/useSessions'
 import { type ToolEvent } from '../hooks/useToolEvents'
 import { type ActivitySnapshot } from '../hooks/useActivity'
@@ -578,6 +579,7 @@ export function TabbedView({ sessions, onNavigateSplit, onFullscreen, getSession
         })
         const fitAddon = new FitAddon()
         term.loadAddon(fitAddon)
+        term.loadAddon(new WebLinksAddon())
         ;(term as any).__fitAddon = fitAddon
         term.open(termEl)
 

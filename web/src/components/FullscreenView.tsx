@@ -35,6 +35,33 @@ const globalSummaryCache = new Map<string, string>()
 const globalLoadingSessions = new Set<string>()
 const globalPreloadedSessions = new Set<string>()
 
+function renderClickableText(text: string) {
+  const urlRe = /(https?:\/\/[^\s<>()]+|www\.[^\s<>()]+)/gi
+  const parts: any[] = []
+  let last = 0
+  let match: RegExpExecArray | null
+  while ((match = urlRe.exec(text)) !== null) {
+    if (match.index > last) parts.push(text.slice(last, match.index))
+    let raw = match[0]
+    let trailing = ''
+    while (/[.,;:!?)]$/.test(raw)) {
+      trailing = raw.slice(-1) + trailing
+      raw = raw.slice(0, -1)
+    }
+    const href = raw.startsWith('www.') ? `https://${raw}` : raw
+    parts.push(
+      <a key={`${match.index}-${raw}`} href={href} target="_blank" rel="noreferrer"
+        style={{ color: 'var(--primary)', textDecoration: 'underline', textUnderlineOffset: 2 }}>
+        {raw}
+      </a>
+    )
+    if (trailing) parts.push(trailing)
+    last = match.index + match[0].length
+  }
+  if (last < text.length) parts.push(text.slice(last))
+  return parts
+}
+
 // ─── Component ────────────────────────────────────────────
 export function FullscreenView({
   tabs, initialIndex, sessions, onExit,
@@ -436,7 +463,7 @@ export function FullscreenView({
                 </div>
               </div>
             ) : summary ? (
-              <div style={{ fontSize: 12, whiteSpace: 'pre-wrap' }}>{summary}</div>
+              <div style={{ fontSize: 12, whiteSpace: 'pre-wrap' }}>{renderClickableText(summary)}</div>
             ) : (
               <div style={{ fontSize: 12, color: 'var(--muted-foreground)' }}>
                 No hay resumen. Pulsa 🔄 para generar uno con IA.

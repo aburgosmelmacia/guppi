@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useCallback } from 'react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { ClipboardAddon } from '@xterm/addon-clipboard'
+import { WebLinksAddon } from '@xterm/addon-web-links'
 import { type Session } from '../hooks/useSessions'
 import { usePreferences } from '../hooks/usePreferences'
 import { getXtermTheme } from '../theme'
@@ -256,6 +257,7 @@ export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitV
     const fit = new FitAddon()
     term.loadAddon(fit)
     term.loadAddon(new ClipboardAddon())
+    term.loadAddon(new WebLinksAddon())
     term.open(body)
     // Fit to container — connect WebSocket only after dimensions are correct
     const doFit = () => { try { fit.fit(); return true } catch { return false } }
