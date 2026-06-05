@@ -541,11 +541,8 @@ export function FullscreenView({
         setCurrentIdx(i => Math.min(i, tabs.length - 2))
         return
       }
-      // Esc → exit
-      if (e.key === 'Escape') {
-        onExit()
-        return
-      }
+      // Do not steal Escape from the terminal/agent. Esc is often used to stop/cancel.
+      // Exit Focus via the bottom “Split” button instead.
     }
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
