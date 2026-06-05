@@ -74,6 +74,14 @@ func (m *Manager) broadcast(evt StateEvent) {
 // UpdateSessions takes a snapshot of sessions from discovery, diffs against
 // previous state, and broadcasts changes
 func (m *Manager) UpdateSessions(sessions []*tmux.Session) {
+	visibleSessions := make([]*tmux.Session, 0, len(sessions))
+	for _, session := range sessions {
+		if !tmux.IsHiddenSession(session.Name) {
+			visibleSessions = append(visibleSessions, session)
+		}
+	}
+	sessions = visibleSessions
+
 	// Load full details for each session
 	for _, session := range sessions {
 		if err := m.loadSessionDetails(session); err != nil {
@@ -165,10 +173,10 @@ func (m *Manager) GetSessions() []*tmux.Session {
 		return result
 	}
 
-	// Filter out the control mode session
+	// Filter out internal/hidden sessions
 	filtered := make([]*tmux.Session, 0, len(sessions))
 	for _, s := range sessions {
-		if s.Name != tmux.ControlSessionName() {
+		if !tmux.IsHiddenSession(s.Name) {
 			filtered = append(filtered, s)
 		}
 	}

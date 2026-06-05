@@ -68,10 +68,10 @@ func (d *Discovery) discover() {
 		return
 	}
 
-	// Filter out the control mode session
+	// Filter out internal/hidden sessions
 	filtered := make([]*Session, 0, len(sessions))
 	for _, s := range sessions {
-		if s.Name != ControlSessionName() {
+		if !IsHiddenSession(s.Name) {
 			filtered = append(filtered, s)
 		}
 	}

@@ -56,7 +56,7 @@ Supported interactions:
 
 Important: Hermes must behave as another operator in the same workspace, so the UI should make clear when Hermes is acting.
 
-Closed decision: Hermes always acts in the visible terminal/session, not in a hidden technical session. The user must be able to take over from Hermes at any moment, and Hermes must be able to take over from the user later in the same session. Hermes reads the visible session output and injects input into that same session. Its decisions, plan, rationale, questions and handoff notes are shown in the right-side Copilot chat panel.
+Updated decision: Hermes runs in a dedicated background tmux session hidden from Melmacia Dev session lists. The hidden session uses the reserved prefix `guppi-hermes-`. The right-side Copilot panel is the visible control surface for decisions, plan, rationale, questions and handoff notes. When Hermes needs to affect the user's visible session, it must do so through an explicit bridge/lock so the user can understand, pause or take over.
 
 ## Safety and governance
 
@@ -157,14 +157,16 @@ Profile prompt should include:
    - Writes structured events to GUPPI.
 
 4. Session bridge
-   - Allows Hermes to use the same visible tmux session/pane as the user.
-   - Hermes reads terminal output from the active session and injects input into that same session.
+   - Hermes runner uses a hidden tmux session named with prefix `guppi-hermes-`.
+   - Hidden Hermes sessions are filtered out of Melmacia Dev dashboard, Focus and session APIs.
+   - The bridge can read the user's visible session output when planning/taking over.
+   - The bridge can inject input into the user's visible session only when Hermes has explicit control.
    - Uses an explicit control lock: either the user has control or Hermes has control.
    - If the user types while Hermes has control, Hermes pauses immediately and control returns to the user.
    - Hermes shows intended actions in the Copilot panel before/while acting.
    - Normal safe actions may execute directly while Hermes has control; sensitive actions require approval.
    - UI indicates when Hermes is typing/running.
-   - User and Hermes can hand control back and forth without changing sessions.
+   - User and Hermes can hand control back and forth while keeping execution transparent through the Copilot panel.
 
 5. Task state store
    - GUPPI/Melmacia Dev is the operational source of truth for Hermes automation state.
@@ -353,7 +355,7 @@ Notion is used as a documentation/progress sink only when it makes sense:
 
 2. Should Hermes type directly into the user-visible terminal or use a side channel?
 
-Decision: Hermes must always use the user-visible terminal/session. No hidden execution session for normal operation. The right-side Copilot panel is for conversation, decisions, plans, approvals and handoff notes; execution happens in the same tmux session the user sees.
+Updated decision: Hermes has its own background tmux session hidden from Melmacia Dev, using prefix `guppi-hermes-`. The user-facing right-side Copilot panel is the interaction surface. Hermes may read/inject into the visible user session only through an explicit bridge and control lock. Hidden Hermes sessions must not appear in Focus/dashboard/session lists.
 
 3. How should Hermes avoid input collisions with the user?
 
@@ -417,7 +419,7 @@ The Copilot panel must record:
 - No production deploy automation.
 - No autonomous PR creation/opening.
 - No secret/infra modification.
-- No hidden sessions doing unobservable work for normal task execution.
+- No hidden sessions visible to users in normal Melmacia Dev session lists. Hermes background sessions are allowed, but must be controlled/audited through the Copilot panel.
 - No multi-agent scheduling across many tasks until one-task loop is stable.
 
 ## Success criteria
