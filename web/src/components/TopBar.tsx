@@ -16,6 +16,8 @@ interface TopBarProps {
   onNewTaskSession?: () => void
   onSplit?: () => void
   onFocus?: () => void
+  onHermes?: () => void
+  hermesOpen?: boolean
   onTasks?: () => void
   onThemeToggle?: () => void
   events: ToolEvent[]
@@ -42,6 +44,8 @@ export function TopBar({
   onNewTaskSession,
   onSplit,
   onFocus,
+  onHermes,
+  hermesOpen,
   onTasks,
   onThemeToggle,
   events,
@@ -166,6 +170,23 @@ export function TopBar({
                 <circle cx="12" cy="12" r="3" />
               </svg>
               <span className="hidden sm:inline text-xs">Focus</span>
+            </button>
+          )}
+          {onHermes && (
+            <button
+              onClick={() => onHermes()}
+              title="Hermes Copilot"
+              className={cn(
+                'p-1.5 rounded transition-colors flex items-center gap-1',
+                hermesOpen ? 'bg-accent text-primary' : 'hover:bg-accent text-foreground',
+              )}
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M12 2a7 7 0 0 0-7 7v3a7 7 0 0 0 14 0V9a7 7 0 0 0-7-7z" />
+                <path d="M9 9h.01" /><path d="M15 9h.01" />
+                <path d="M9 14c1.5 1 4.5 1 6 0" />
+              </svg>
+              <span className="hidden sm:inline text-xs">Hermes</span>
             </button>
           )}
           {onTasks && (

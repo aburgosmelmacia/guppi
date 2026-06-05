@@ -12,6 +12,7 @@ import { TopBar } from './components/TopBar'
 import { StatusBar } from './components/StatusBar'
 import { Settings } from './components/Settings'
 import { HelpModal } from './components/HelpModal'
+import { HermesCopilotPanel } from './components/HermesCopilotPanel'
 import { Login } from './components/Login'
 import { Setup } from './components/Setup'
 import { TrustCertificate } from './components/TrustCertificate'
@@ -78,6 +79,8 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
   })
   const [terminalFullscreen, setTerminalFullscreen] = useState(false)
   const [helpOpen, setHelpOpen] = useState(false)
+  const [hermesOpen, setHermesOpen] = useState(false)
+  const [focusSessionName, setFocusSessionName] = useState('')
   const pendingSessionRef = useRef<string | null>(null)
   const { prefs, updatePrefs } = usePreferences()
 
@@ -438,6 +441,9 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
   }, [currentView])
 
   const showingTerminal = currentView === 'session' && !!selectedSession
+  const hermesSessionName = currentView === 'fullscreen'
+    ? focusSessionName
+    : selectedSession ? parseSessionKey(selectedSession).name : ''
 
   const fullscreenData = useMemo((): { tabs: TabInfo[]; initialIndex: number } => {
     const items: TabInfo[] = sessions.map((s, idx) => {
@@ -594,6 +600,8 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
           onNewTaskSession={() => setNewTaskMode('task-session')}
           onSplit={() => navigateTo(null, 'split')}
           onFocus={() => { setFullscreenTabIdx(0); navigateTo(null, 'fullscreen') }}
+          onHermes={() => setHermesOpen(o => !o)}
+          hermesOpen={hermesOpen}
           onTasks={() => navigateTo(null, 'tasks')}
           onThemeToggle={() => {
             const next = prefs.theme === 'light' ? 'dark' : 'light'
@@ -645,6 +653,7 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
               onExit={() => navigateTo(null)}
               onKillSession={killSessionEverywhere}
               onRenameSession={renameSessionEverywhere}
+              onActiveSessionChange={setFocusSessionName}
               getSessionEvents={getSessionEvents}
               getSessionActivity={getSessionActivity}
             />
@@ -674,6 +683,12 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
             />
           )}
         </div>
+        <HermesCopilotPanel
+          open={hermesOpen}
+          currentSessionName={hermesSessionName}
+          sessions={sessions}
+          onClose={() => setHermesOpen(false)}
+        />
       </div>
       {/* StatusBar - full width */}
       <StatusBar

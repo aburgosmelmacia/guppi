@@ -28,6 +28,7 @@ interface FullscreenViewProps {
   onExit: () => void
   onKillSession?: (sessionName: string) => Promise<void>
   onRenameSession?: (oldName: string, newName: string) => Promise<void>
+  onActiveSessionChange?: (sessionName: string) => void
   getSessionEvents: (session: string) => ToolEvent[]
   getSessionActivity: (session: string) => ActivitySnapshot | undefined
 }
@@ -102,7 +103,7 @@ function renderClickableText(text: string) {
 
 // ─── Component ────────────────────────────────────────────
 export function FullscreenView({
-  tabs, initialIndex, sessions, onExit, onKillSession, onRenameSession,
+  tabs, initialIndex, sessions, onExit, onKillSession, onRenameSession, onActiveSessionChange,
   getSessionEvents, getSessionActivity,
 }: FullscreenViewProps) {
   const { prefs } = usePreferences()
@@ -137,6 +138,10 @@ export function FullscreenView({
   const filteredSearchTabs = useMemo(() => {
     return tabs.filter(t => matchesSearch(searchQuery, `${t.name} ${t.sessionName} ${t.taskTitle || ''}`))
   }, [tabs, searchQuery])
+
+  useEffect(() => {
+    onActiveSessionChange?.(sessionName)
+  }, [sessionName, onActiveSessionChange])
 
   // ─── Fetch AI summary (cached per session) ─────────────
   const fetchSummary = async (name: string, force = false) => {
