@@ -26,6 +26,7 @@ interface FullscreenViewProps {
   initialIndex: number
   sessions: Session[]
   onExit: () => void
+  onKillSession?: (sessionName: string) => Promise<void>
   getSessionEvents: (session: string) => ToolEvent[]
   getSessionActivity: (session: string) => ActivitySnapshot | undefined
 }
@@ -64,7 +65,7 @@ function renderClickableText(text: string) {
 
 // ─── Component ────────────────────────────────────────────
 export function FullscreenView({
-  tabs, initialIndex, sessions, onExit,
+  tabs, initialIndex, sessions, onExit, onKillSession,
   getSessionEvents, getSessionActivity,
 }: FullscreenViewProps) {
   const { prefs } = usePreferences()
@@ -78,6 +79,7 @@ export function FullscreenView({
   const [summary, setSummary] = useState<string>('')
   const [summaryLoading, setSummaryLoading] = useState(false)
   const [summaryError, setSummaryError] = useState<string | null>(null)
+  const [killing, setKilling] = useState(false)
   const currentSessionRef = useRef(sessionName)
   const previousSessionRef = useRef<string>('')
   currentSessionRef.current = sessionName
@@ -355,6 +357,23 @@ export function FullscreenView({
     }, 150)
   }, [currentIdx])
 
+  const killCurrentSession = async () => {
+    if (!sessionName || !onKillSession || killing) return
+    if (!confirm(`¿Matar sesión "${sessionName}"? Desaparecerá de Focus, tabs/splits y la lista de sesiones.`)) return
+    setKilling(true)
+    try {
+      await onKillSession(sessionName)
+      globalSummaryCache.delete(sessionName)
+      globalPreloadedSessions.delete(sessionName)
+      setCurrentIdx(i => {
+        if (tabs.length <= 1) return 0
+        return i >= tabs.length - 1 ? 0 : i
+      })
+    } finally {
+      setKilling(false)
+    }
+  }
+
   // ─── Keyboard navigation ──────────────────────────────
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -429,6 +448,19 @@ export function FullscreenView({
                 animation: 'pulse 1.5s ease-in-out infinite' }} />
             )}
             <span style={{ flex: 1 }} />
+            {onKillSession && (
+              <button onClick={killCurrentSession}
+                disabled={killing || !sessionName}
+                title={`Matar sesión ${sessionName}`}
+                style={{
+                  background: 'transparent', border: '1px solid var(--border)',
+                  borderRadius: 3, cursor: killing ? 'default' : 'pointer', padding: '2px 6px',
+                  color: 'var(--destructive)', fontSize: 10,
+                  opacity: killing ? 0.5 : 0.8,
+                }}>
+                {killing ? '...' : '⏻'}
+              </button>
+            )}
             <button onClick={() => { globalSummaryCache.delete(sessionName); fetchSummary(sessionName, true) }}
               disabled={summaryLoading}
               style={{

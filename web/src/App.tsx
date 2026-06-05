@@ -401,46 +401,69 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
   const showingTerminal = currentView === 'session' && !!selectedSession
 
   const fullscreenData = useMemo((): { tabs: TabInfo[]; initialIndex: number } => {
-    let storedTabs: any[] = []
+    const items: TabInfo[] = sessions.map((s, idx) => {
+      const sn = s.name
+      let taskTitle = ''
+      try { taskTitle = localStorage.getItem('guppi:notion-title:' + sn) || '' } catch {}
+      const label = taskTitle ? `${sn} — ${taskTitle}` : sn
+      const hostLabel = s.host_name ? ` · ${s.host_name}` : ''
+      const events = getSessionEvents(sn)
+      return {
+        id: sessionKey(s),
+        name: `${label}${hostLabel}`,
+        sessionName: sn,
+        taskTitle,
+        windowIdx: null,
+        needsAttention: events.some((e: any) => e.status === 'waiting'),
+        hasError: events.some((e: any) => e.status === 'error'),
+        active: events.some((e: any) => e.status === 'active') || idx === fullscreenTabIdx,
+      }
+    })
+    return { tabs: items, initialIndex: Math.max(0, Math.min(fullscreenTabIdx, Math.max(0, items.length - 1))) }
+  }, [sessions, fullscreenTabIdx, getSessionEvents])
+
+  const killSessionEverywhere = useCallback(async (name: string) => {
+    const res = await fetch('/api/session/kill', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ session: name }),
+    })
+    if (!res.ok) throw new Error(await res.text())
+
+    // Remove killed session from all saved tab/split panes so it disappears everywhere.
     try {
       const raw = localStorage.getItem('guppi:tabs')
-      if (raw) storedTabs = JSON.parse(raw)
+      if (raw) {
+        const stored = JSON.parse(raw)
+        if (Array.isArray(stored)) {
+          const cleaned = stored.map((t: any) => ({
+            ...t,
+            panes: Array.isArray(t.panes)
+              ? t.panes.map((p: any) => p?.sessionName === name ? { ...p, sessionName: '', windowIdx: null } : p)
+              : t.panes,
+          }))
+          localStorage.setItem('guppi:tabs', JSON.stringify(cleaned))
+        }
+      }
+    } catch {}
+    try {
+      const raw = localStorage.getItem('guppi:split-layout')
+      if (raw) {
+        const saved = JSON.parse(raw)
+        if (Array.isArray(saved)) {
+          localStorage.setItem('guppi:split-layout', JSON.stringify(saved.map((p: any) => p?.sessionName === name ? { ...p, sessionName: null, windowIdx: null } : p)))
+        } else if (Array.isArray(saved?.panels)) {
+          localStorage.setItem('guppi:split-layout', JSON.stringify({
+            ...saved,
+            panels: saved.panels.map((p: any) => p?.sessionName === name ? { ...p, sessionName: null, windowIdx: null } : p),
+          }))
+        }
+      }
     } catch {}
 
-    const items: TabInfo[] = []
-    let initialIndex = 0
-    let foundInitial = false
-
-    storedTabs.forEach((t: any, tabIdx: number) => {
-      const panes = Array.isArray(t.panes) ? t.panes : []
-      const splitName = t.customName || t.name || `Split ${tabIdx + 1}`
-      panes.forEach((pane: any, paneIdx: number) => {
-        const sn = pane?.sessionName || ''
-        if (!sn) return
-        let taskTitle = ''
-        try { taskTitle = localStorage.getItem('guppi:notion-title:' + sn) || '' } catch {}
-        const label = taskTitle ? `${sn} — ${taskTitle}` : sn
-        const suffix = pane.windowIdx != null ? `:${pane.windowIdx}` : ''
-        const events = getSessionEvents(sn)
-        if (tabIdx === fullscreenTabIdx && !foundInitial) {
-          initialIndex = items.length
-          foundInitial = true
-        }
-        items.push({
-          id: `${t.id || tabIdx}:${pane.id || paneIdx}`,
-          name: panes.length > 1 ? `${splitName} · ${label}${suffix}` : `${label}${suffix}`,
-          sessionName: sn,
-          taskTitle,
-          windowIdx: pane?.windowIdx ?? null,
-          needsAttention: events.some((e: any) => e.status === 'waiting'),
-          hasError: events.some((e: any) => e.status === 'error'),
-          active: events.some((e: any) => e.status === 'active'),
-        })
-      })
-    })
-
-    return { tabs: items, initialIndex: Math.max(0, Math.min(initialIndex, Math.max(0, items.length - 1))) }
-  }, [currentView, fullscreenTabIdx, getSessionEvents])
+    if (selectedSession && parseSessionKey(selectedSession).name === name) navigateTo(null)
+    await refresh()
+  }, [navigateTo, refresh, selectedSession])
 
   return (
     <div className="flex flex-col h-dvh w-screen bg-background text-foreground relative">
@@ -489,7 +512,7 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
       )}
       {/* Middle: Sidebar + Content */}
       <div className="flex-1 flex overflow-hidden">
-        {!terminalFullscreen && (
+        {false && !terminalFullscreen && (
           <Sidebar
             sessions={sessions}
             selectedSession={selectedSession}
@@ -523,6 +546,7 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
               initialIndex={fullscreenData.initialIndex}
               sessions={sessions}
               onExit={() => navigateTo(null)}
+              onKillSession={killSessionEverywhere}
               getSessionEvents={getSessionEvents}
               getSessionActivity={getSessionActivity}
             />
