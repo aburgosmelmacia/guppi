@@ -27,6 +27,7 @@ interface FullscreenViewProps {
   sessions: Session[]
   onExit: () => void
   onKillSession?: (sessionName: string) => Promise<void>
+  onRenameSession?: (oldName: string, newName: string) => Promise<void>
   getSessionEvents: (session: string) => ToolEvent[]
   getSessionActivity: (session: string) => ActivitySnapshot | undefined
 }
@@ -65,7 +66,7 @@ function renderClickableText(text: string) {
 
 // ─── Component ────────────────────────────────────────────
 export function FullscreenView({
-  tabs, initialIndex, sessions, onExit, onKillSession,
+  tabs, initialIndex, sessions, onExit, onKillSession, onRenameSession,
   getSessionEvents, getSessionActivity,
 }: FullscreenViewProps) {
   const { prefs } = usePreferences()
@@ -82,6 +83,7 @@ export function FullscreenView({
   const [summaryLoading, setSummaryLoading] = useState(false)
   const [summaryError, setSummaryError] = useState<string | null>(null)
   const [killing, setKilling] = useState(false)
+  const [renaming, setRenaming] = useState(false)
   const currentSessionRef = useRef(sessionName)
   const previousSessionRef = useRef<string>('')
   currentSessionRef.current = sessionName
@@ -378,6 +380,27 @@ export function FullscreenView({
     }
   }
 
+  const renameCurrentSession = async () => {
+    if (!sessionName || !onRenameSession || renaming) return
+    const next = prompt('Nuevo nombre de sesión:', sessionName)?.trim()
+    if (!next || next === sessionName) return
+    setRenaming(true)
+    try {
+      await onRenameSession(sessionName, next)
+      const cached = globalSummaryCache.get(sessionName)
+      if (cached) {
+        globalSummaryCache.set(next, cached)
+        globalSummaryCache.delete(sessionName)
+      }
+      if (globalPreloadedSessions.has(sessionName)) {
+        globalPreloadedSessions.delete(sessionName)
+        globalPreloadedSessions.add(next)
+      }
+    } finally {
+      setRenaming(false)
+    }
+  }
+
   // ─── Keyboard navigation ──────────────────────────────
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -452,6 +475,19 @@ export function FullscreenView({
                 animation: 'pulse 1.5s ease-in-out infinite' }} />
             )}
             <span style={{ flex: 1 }} />
+            {onRenameSession && (
+              <button onClick={renameCurrentSession}
+                disabled={renaming || !sessionName}
+                title={`Renombrar sesión ${sessionName}`}
+                style={{
+                  background: 'transparent', border: '1px solid var(--border)',
+                  borderRadius: 3, cursor: renaming ? 'default' : 'pointer', padding: '2px 6px',
+                  color: 'var(--foreground)', fontSize: 10,
+                  opacity: renaming ? 0.5 : 0.8,
+                }}>
+                {renaming ? '...' : '✎'}
+              </button>
+            )}
             {onKillSession && (
               <button onClick={killCurrentSession}
                 disabled={killing || !sessionName}

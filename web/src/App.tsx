@@ -422,6 +422,55 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
     return { tabs: items, initialIndex: Math.max(0, Math.min(fullscreenTabIdx, Math.max(0, items.length - 1))) }
   }, [sessions, fullscreenTabIdx, getSessionEvents])
 
+  const renameSessionEverywhere = useCallback(async (oldName: string, newName: string) => {
+    const res = await fetch('/api/session/rename', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ old_name: oldName, new_name: newName }),
+    })
+    if (!res.ok) throw new Error(await res.text())
+
+    // Rewrite saved tab/split references so Focus/Tabs keep pointing to the renamed session.
+    try {
+      const raw = localStorage.getItem('guppi:tabs')
+      if (raw) {
+        const stored = JSON.parse(raw)
+        if (Array.isArray(stored)) {
+          const renamed = stored.map((t: any) => ({
+            ...t,
+            panes: Array.isArray(t.panes)
+              ? t.panes.map((p: any) => p?.sessionName === oldName ? { ...p, sessionName: newName } : p)
+              : t.panes,
+          }))
+          localStorage.setItem('guppi:tabs', JSON.stringify(renamed))
+        }
+      }
+    } catch {}
+    try {
+      const raw = localStorage.getItem('guppi:split-layout')
+      if (raw) {
+        const saved = JSON.parse(raw)
+        if (Array.isArray(saved)) {
+          localStorage.setItem('guppi:split-layout', JSON.stringify(saved.map((p: any) => p?.sessionName === oldName ? { ...p, sessionName: newName } : p)))
+        } else if (Array.isArray(saved?.panels)) {
+          localStorage.setItem('guppi:split-layout', JSON.stringify({
+            ...saved,
+            panels: saved.panels.map((p: any) => p?.sessionName === oldName ? { ...p, sessionName: newName } : p),
+          }))
+        }
+      }
+    } catch {}
+    try {
+      const title = localStorage.getItem('guppi:notion-title:' + oldName)
+      const page = localStorage.getItem('guppi:notion:' + oldName)
+      if (title) localStorage.setItem('guppi:notion-title:' + newName, title)
+      if (page) localStorage.setItem('guppi:notion:' + newName, page)
+    } catch {}
+
+    if (selectedSession && parseSessionKey(selectedSession).name === oldName) navigateTo(newName)
+    await refresh()
+  }, [navigateTo, refresh, selectedSession])
+
   const killSessionEverywhere = useCallback(async (name: string) => {
     const res = await fetch('/api/session/kill', {
       method: 'POST',
@@ -547,6 +596,7 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
               sessions={sessions}
               onExit={() => navigateTo(null)}
               onKillSession={killSessionEverywhere}
+              onRenameSession={renameSessionEverywhere}
               getSessionEvents={getSessionEvents}
               getSessionActivity={getSessionActivity}
             />
