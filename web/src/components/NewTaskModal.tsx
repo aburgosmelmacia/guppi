@@ -1,13 +1,26 @@
 import { useEffect, useRef, useState } from 'react'
 
+interface NewTaskFields {
+  planStart?: string
+  planEnd?: string
+  urgency?: string
+  difficulty?: string
+  estimatedHours?: number
+}
+
 interface NewTaskModalProps {
   mode: 'task' | 'task-session'
-  onCreate: (title: string, startSession: boolean) => Promise<void>
+  onCreate: (title: string, startSession: boolean, fields: NewTaskFields) => Promise<void>
   onClose: () => void
 }
 
 export function NewTaskModal({ mode, onCreate, onClose }: NewTaskModalProps) {
   const [title, setTitle] = useState('')
+  const [planStart, setPlanStart] = useState(() => new Date().toISOString().slice(0, 10))
+  const [planEnd, setPlanEnd] = useState('')
+  const [urgency, setUrgency] = useState('Media')
+  const [difficulty, setDifficulty] = useState('Media')
+  const [estimatedHours, setEstimatedHours] = useState('')
   const [creating, setCreating] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
   const startSession = mode === 'task-session'
@@ -26,7 +39,13 @@ export function NewTaskModal({ mode, onCreate, onClose }: NewTaskModalProps) {
     if (!trimmed || creating) return
     setCreating(true)
     try {
-      await onCreate(trimmed, startSession)
+      await onCreate(trimmed, startSession, {
+        planStart,
+        planEnd,
+        urgency,
+        difficulty,
+        estimatedHours: estimatedHours.trim() ? Number(estimatedHours) : undefined,
+      })
       onClose()
     } finally {
       setCreating(false)
@@ -53,6 +72,43 @@ export function NewTaskModal({ mode, onCreate, onClose }: NewTaskModalProps) {
             placeholder="Título de la tarea..."
             className="w-full text-[15px] text-foreground bg-input border border-border rounded px-3 py-1.5 outline-none font-mono placeholder:text-muted-foreground focus:border-primary"
           />
+
+          <div className="grid grid-cols-2 gap-3 mt-3">
+            <label className="text-xs text-muted-foreground">
+              Plan inicio
+              <input type="date" value={planStart} onChange={e => setPlanStart(e.target.value)}
+                className="mt-1 w-full text-sm text-foreground bg-input border border-border rounded px-2 py-1 outline-none focus:border-primary" />
+            </label>
+            <label className="text-xs text-muted-foreground">
+              Plan fin
+              <input type="date" value={planEnd} min={planStart || undefined} onChange={e => setPlanEnd(e.target.value)}
+                className="mt-1 w-full text-sm text-foreground bg-input border border-border rounded px-2 py-1 outline-none focus:border-primary" />
+            </label>
+            <label className="text-xs text-muted-foreground">
+              Urgencia
+              <select value={urgency} onChange={e => setUrgency(e.target.value)}
+                className="mt-1 w-full text-sm text-foreground bg-input border border-border rounded px-2 py-1 outline-none focus:border-primary">
+                <option value="Alta">Alta</option>
+                <option value="Media">Media</option>
+                <option value="Baja">Baja</option>
+              </select>
+            </label>
+            <label className="text-xs text-muted-foreground">
+              Dificultad
+              <select value={difficulty} onChange={e => setDifficulty(e.target.value)}
+                className="mt-1 w-full text-sm text-foreground bg-input border border-border rounded px-2 py-1 outline-none focus:border-primary">
+                <option value="Alta">Alta</option>
+                <option value="Media">Media</option>
+                <option value="Baja">Baja</option>
+              </select>
+            </label>
+            <label className="text-xs text-muted-foreground col-span-2">
+              Estimación (h)
+              <input type="number" min="0" step="0.5" value={estimatedHours} onChange={e => setEstimatedHours(e.target.value)}
+                placeholder="Ej. 2.5"
+                className="mt-1 w-full text-sm text-foreground bg-input border border-border rounded px-2 py-1 outline-none focus:border-primary" />
+            </label>
+          </div>
         </div>
         <div className="py-2 px-4 border-t border-border flex justify-between items-center">
           <span className="text-[11px] text-muted-foreground">↵ crear &nbsp; esc cancelar</span>

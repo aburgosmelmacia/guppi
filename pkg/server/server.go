@@ -867,9 +867,14 @@ Tus objetivos:
 				}
 
 				var req struct {
-					Title    string `json:"title"`
-					DBID     string `json:"db_id,omitempty"`
-					PersonID string `json:"person_id,omitempty"`
+					Title          string   `json:"title"`
+					DBID           string   `json:"db_id,omitempty"`
+					PersonID       string   `json:"person_id,omitempty"`
+					PlanStart      string   `json:"planStart,omitempty"`
+					PlanEnd        string   `json:"planEnd,omitempty"`
+					Urgency        string   `json:"urgency,omitempty"`
+					Difficulty     string   `json:"difficulty,omitempty"`
+					EstimatedHours *float64 `json:"estimatedHours,omitempty"`
 				}
 				if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Title) == "" {
 					http.Error(w, "title is required", http.StatusBadRequest)
@@ -930,6 +935,22 @@ Tus objetivos:
 				}
 				if _, ok := db.Properties["Responsables"]; ok {
 					props["Responsables"] = map[string]interface{}{"people": []map[string]string{{"id": personID}}}
+				}
+				if _, ok := db.Properties["Planificación"]; ok && req.PlanStart != "" {
+					date := map[string]string{"start": req.PlanStart}
+					if req.PlanEnd != "" {
+						date["end"] = req.PlanEnd
+					}
+					props["Planificación"] = map[string]interface{}{"date": date}
+				}
+				if _, ok := db.Properties["Urgencia"]; ok && req.Urgency != "" {
+					props["Urgencia"] = map[string]interface{}{"select": map[string]string{"name": req.Urgency}}
+				}
+				if _, ok := db.Properties["Dificultad"]; ok && req.Difficulty != "" {
+					props["Dificultad"] = map[string]interface{}{"select": map[string]string{"name": req.Difficulty}}
+				}
+				if _, ok := db.Properties["Estimación (h)"]; ok && req.EstimatedHours != nil {
+					props["Estimación (h)"] = map[string]interface{}{"number": *req.EstimatedHours}
 				}
 
 				createBody, _ := json.Marshal(map[string]interface{}{

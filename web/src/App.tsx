@@ -353,11 +353,11 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
     setNewSessionModalOpen(true)
   }, [])
 
-  const handleCreateTask = useCallback(async (title: string, startSession: boolean) => {
+  const handleCreateTask = useCallback(async (title: string, startSession: boolean, fields: any = {}) => {
     const res = await fetch('/api/notion/tasks', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ title }),
+      body: JSON.stringify({ title, ...fields }),
     })
     if (!res.ok) throw new Error(await res.text())
     const task = await res.json()
