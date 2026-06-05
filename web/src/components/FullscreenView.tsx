@@ -49,15 +49,18 @@ function saveFocusTimes(times: Record<string, number>) {
   try { localStorage.setItem(FOCUS_TIME_KEY, JSON.stringify(times)) } catch {}
 }
 
-function fuzzyMatch(query: string, text: string): boolean {
-  const lower = text.toLowerCase()
-  const q = query.toLowerCase().trim()
+function normalizeSearchText(text: string): string {
+  return text
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+}
+
+function matchesSearch(query: string, text: string): boolean {
+  const q = normalizeSearchText(query).trim()
   if (!q) return true
-  let qi = 0
-  for (let i = 0; i < lower.length && qi < q.length; i++) {
-    if (lower[i] === q[qi]) qi++
-  }
-  return qi === q.length || lower.includes(q)
+  const haystack = normalizeSearchText(text)
+  return q.split(/\s+/).every(part => haystack.includes(part))
 }
 
 function formatDuration(seconds: number): string {
@@ -132,7 +135,7 @@ export function FullscreenView({
   const liveFocusSeconds = sessionName ? Math.floor((nowMs - focusStartedAtRef.current) / 1000) : 0
   const currentFocusSeconds = baseFocusSeconds + liveFocusSeconds
   const filteredSearchTabs = useMemo(() => {
-    return tabs.filter(t => fuzzyMatch(searchQuery, `${t.name} ${t.sessionName} ${t.taskTitle || ''}`))
+    return tabs.filter(t => matchesSearch(searchQuery, `${t.name} ${t.sessionName} ${t.taskTitle || ''}`))
   }, [tabs, searchQuery])
 
   // ─── Fetch AI summary (cached per session) ─────────────
