@@ -97,7 +97,7 @@ Hermes may perform local, reversible development/test actions without asking whe
 - prepare or update a plan
 - update local GUPPI task automation state
 - update task progress with factual status
-- create local commits if the task policy allows it
+- create local commits if checks pass and the diff matches the approved/current plan
 
 Hermes must ask for explicit approval before:
 
@@ -395,7 +395,22 @@ Free-form chat approval is not enough for sensitive actions. Approvals should be
 
 7. Should Automatic mode be allowed to commit locally?
 
-Recommendation: yes for local commits only if explicitly enabled per task; no push/PR without approval.
+Decision: yes. Hermes may create local commits automatically after successful checks, but only for local development/test work.
+
+Conditions:
+- task is in Automatic mode or Assisted mode with execution enabled
+- no sensitive action is involved
+- reasonable checks/tests/lint/builds pass
+- diff matches the current plan
+- commit message is clear
+- commit stays local
+- no push/PR/merge/deploy without structured approval
+
+The Copilot panel must record:
+- commit hash
+- summary
+- checks executed
+- main files changed
 
 ## Non-goals for first version
 
