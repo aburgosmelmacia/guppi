@@ -175,7 +175,9 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
     const onKeyDown = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey
 
-      // Quick switcher
+      // Quick switcher (Focus has its own session-only switcher)
+      if (currentView === 'fullscreen') return
+
       if (mod) {
         let match = false
         if (shortcut === 'ctrl+k' && e.key === 'k') match = true
@@ -247,7 +249,7 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [prefs.quick_switcher_shortcut, navigateTo, onLogout, allToolEvents, selectedSession])
+  }, [prefs.quick_switcher_shortcut, navigateTo, onLogout, allToolEvents, selectedSession, currentView])
 
   // Listen for state events via WebSocket
   const onEvent = useCallback((evt: any) => {
@@ -289,7 +291,9 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
   }, [sessions, selectedSession, navigateTo])
 
   const handleSessionSelect = (session: Session) => {
-    navigateTo(sessionKey(session))
+    const idx = sessions.findIndex(s => sessionKey(s) === sessionKey(session))
+    setFullscreenTabIdx(Math.max(0, idx))
+    navigateTo(null, 'fullscreen')
   }
 
   const refocusTerminal = useCallback(() => {

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { WebLinksAddon } from '@xterm/addon-web-links'
@@ -47,6 +47,17 @@ function loadFocusTimes(): Record<string, number> {
 
 function saveFocusTimes(times: Record<string, number>) {
   try { localStorage.setItem(FOCUS_TIME_KEY, JSON.stringify(times)) } catch {}
+}
+
+function fuzzyMatch(query: string, text: string): boolean {
+  const lower = text.toLowerCase()
+  const q = query.toLowerCase().trim()
+  if (!q) return true
+  let qi = 0
+  for (let i = 0; i < lower.length && qi < q.length; i++) {
+    if (lower[i] === q[qi]) qi++
+  }
+  return qi === q.length || lower.includes(q)
 }
 
 function formatDuration(seconds: number): string {
@@ -107,6 +118,10 @@ export function FullscreenView({
   const [killing, setKilling] = useState(false)
   const [renaming, setRenaming] = useState(false)
   const [nowMs, setNowMs] = useState(Date.now())
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [searchQuery, setSearchQuery] = useState('')
+  const [searchIdx, setSearchIdx] = useState(0)
+  const searchInputRef = useRef<HTMLInputElement>(null)
   const focusTimesRef = useRef<Record<string, number>>(loadFocusTimes())
   const focusStartedAtRef = useRef(Date.now())
   const currentSessionRef = useRef(sessionName)
@@ -116,6 +131,9 @@ export function FullscreenView({
   const baseFocusSeconds = sessionName ? (focusTimesRef.current[sessionName] || 0) : 0
   const liveFocusSeconds = sessionName ? Math.floor((nowMs - focusStartedAtRef.current) / 1000) : 0
   const currentFocusSeconds = baseFocusSeconds + liveFocusSeconds
+  const filteredSearchTabs = useMemo(() => {
+    return tabs.filter(t => fuzzyMatch(searchQuery, `${t.name} ${t.sessionName} ${t.taskTitle || ''}`))
+  }, [tabs, searchQuery])
 
   // ─── Fetch AI summary (cached per session) ─────────────
   const fetchSummary = async (name: string, force = false) => {
@@ -463,9 +481,27 @@ export function FullscreenView({
     }
   }
 
+  useEffect(() => {
+    if (searchOpen) {
+      setSearchQuery('')
+      setSearchIdx(0)
+      requestAnimationFrame(() => searchInputRef.current?.focus())
+    }
+  }, [searchOpen])
+
+  useEffect(() => { setSearchIdx(0) }, [searchQuery])
+
   // ─── Keyboard navigation ──────────────────────────────
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      const mod = e.metaKey || e.ctrlKey
+      if (mod && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        e.stopImmediatePropagation()
+        setSearchOpen(true)
+        return
+      }
+
       // Alt+Right → next pane (circular)
       if (e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey && e.key === 'ArrowRight') {
         e.preventDefault()
@@ -508,13 +544,52 @@ export function FullscreenView({
         return
       }
     }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
   }, [currentIdx, tabs.length, onExit])
 
   // ─── Render ───────────────────────────────────────────
+  const jumpToSearchItem = (tab: TabInfo | undefined) => {
+    if (!tab) return
+    const idx = tabs.findIndex(t => t.id === tab.id)
+    if (idx >= 0) setCurrentIdx(idx)
+    setSearchOpen(false)
+  }
+
   return (
     <div className="flex-1 flex flex-col" style={{ background: 'var(--background)', overflow: 'hidden' }}>
+      {searchOpen && (
+        <div style={{ position: 'fixed', inset: 0, zIndex: 9999, background: 'rgba(0,0,0,0.45)', display: 'flex', alignItems: 'flex-start', justifyContent: 'center', paddingTop: '20vh' }}
+          onClick={() => setSearchOpen(false)}>
+          <div style={{ width: 520, maxHeight: 420, display: 'flex', flexDirection: 'column', background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 12, overflow: 'hidden', boxShadow: '0 20px 60px rgba(0,0,0,0.35)' }}
+            onClick={e => e.stopPropagation()}>
+            <div style={{ padding: '10px 14px', borderBottom: '1px solid var(--border)' }}>
+              <input ref={searchInputRef}
+                value={searchQuery}
+                onChange={e => setSearchQuery(e.target.value)}
+                onKeyDown={e => {
+                  if (e.key === 'Escape') { e.preventDefault(); setSearchOpen(false) }
+                  if (e.key === 'ArrowDown') { e.preventDefault(); setSearchIdx(i => Math.min(i + 1, filteredSearchTabs.length - 1)) }
+                  if (e.key === 'ArrowUp') { e.preventDefault(); setSearchIdx(i => Math.max(i - 1, 0)) }
+                  if (e.key === 'Enter') { e.preventDefault(); jumpToSearchItem(filteredSearchTabs[searchIdx]) }
+                }}
+                placeholder="Buscar sesión en Focus…"
+                style={{ width: '100%', background: 'transparent', border: 0, outline: 0, color: 'var(--foreground)', fontSize: 15, fontFamily: 'inherit' }} />
+            </div>
+            <div style={{ overflowY: 'auto', padding: '4px 0' }}>
+              {filteredSearchTabs.length === 0 && <div style={{ padding: 16, color: 'var(--muted-foreground)', textAlign: 'center', fontSize: 13 }}>No hay coincidencias</div>}
+              {filteredSearchTabs.map((tab, i) => (
+                <div key={tab.id} onClick={() => jumpToSearchItem(tab)}
+                  onMouseEnter={() => setSearchIdx(i)}
+                  style={{ padding: '9px 14px', cursor: 'pointer', background: i === searchIdx ? 'color-mix(in oklch, var(--primary) 15%, transparent)' : 'transparent', color: 'var(--foreground)' }}>
+                  <div style={{ fontSize: 13, fontWeight: 600 }}>{tab.name}</div>
+                  <div style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>{tab.sessionName}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
       {/* Two-panel content */}
       <div className="flex-1 flex items-stretch" style={{ minHeight: 0, overflow: 'hidden' }}>
         {/* Left panel: context / recent activity */}
