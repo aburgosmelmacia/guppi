@@ -65,6 +65,7 @@ function modeDescription(mode: HermesMode): string {
 
 export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose }: HermesCopilotPanelProps) {
   const [allState, setAllState] = useState<Record<string, HermesSessionState>>(() => loadState())
+  const [starting, setStarting] = useState(false)
   const session = sessions.find(s => s.name === currentSessionName)
   const state = currentSessionName ? (allState[currentSessionName] || defaultState()) : defaultState()
 
@@ -90,6 +91,31 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
         updatedAt: new Date().toISOString(),
       },
     }))
+  }
+
+  const startHermesPlanning = async () => {
+    if (!currentSessionName || starting) return
+    setStarting(true)
+    updateSessionState({ runnerStatus: 'planning', lastAction: 'Arrancando Hermes en sesión oculta para generar plan…' })
+    try {
+      const res = await fetch('/api/hermes/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ session: currentSessionName, mode: state.mode }),
+      })
+      if (!res.ok) throw new Error(await res.text())
+      const data = await res.json()
+      updateSessionState({
+        runnerStatus: 'running',
+        lastAction: data.already_running
+          ? `Hermes ya estaba corriendo en ${data.session}`
+          : `Hermes arrancado en sesión oculta ${data.session}`,
+      })
+    } catch (e: any) {
+      updateSessionState({ runnerStatus: 'failed', lastAction: e.message || 'Error arrancando Hermes' })
+    } finally {
+      setStarting(false)
+    }
   }
 
   return (
@@ -139,14 +165,17 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
           <span className="text-foreground">{statusLabel(state.runnerStatus)}</span>
         </div>
         <div className="mt-2 text-[11px] text-muted-foreground">
-          Fase 1: panel y estado local. Hermes aún no ejecuta acciones.
+          {state.lastAction || 'Hermes todavía no se ha iniciado para esta sesión.'}
         </div>
       </div>
 
       <div className="p-3 border-b border-border">
         <div className="text-[10px] uppercase tracking-wide text-muted-foreground mb-2">Controles</div>
         <div className="grid grid-cols-2 gap-2">
-          <button disabled className="text-xs rounded border border-border px-2 py-1 text-muted-foreground opacity-50">Pedir plan</button>
+          <button disabled={!currentSessionName || starting} onClick={startHermesPlanning}
+            className="text-xs rounded border border-border px-2 py-1 text-foreground hover:bg-accent disabled:text-muted-foreground disabled:opacity-50">
+            {starting ? 'Arrancando…' : 'Pedir plan'}
+          </button>
           <button disabled className="text-xs rounded border border-border px-2 py-1 text-muted-foreground opacity-50">Tomar relevo</button>
           <button disabled className="text-xs rounded border border-border px-2 py-1 text-muted-foreground opacity-50">Pausar</button>
           <button disabled className="text-xs rounded border border-border px-2 py-1 text-muted-foreground opacity-50">Parar</button>

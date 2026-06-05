@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/go-chi/chi/v5"
 	chimiddleware "github.com/go-chi/chi/v5/middleware"
@@ -48,6 +49,25 @@ type sessionSummaryCacheEntry struct {
 	Summary   string
 	Title     string
 	CreatedAt time.Time
+}
+
+func sanitizeTmuxNamePart(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '-' || r == '_' {
+			b.WriteRune(r)
+		} else {
+			b.WriteRune('-')
+		}
+	}
+	out := strings.Trim(b.String(), "-")
+	if out == "" {
+		return "session"
+	}
+	if len(out) > 80 {
+		return out[:80]
+	}
+	return out
 }
 
 var sessionSummaryCache = struct {
@@ -373,6 +393,57 @@ func Run(ctx context.Context, opts *Options) error {
 			if opts.AuthEnabled {
 				r.Use(auth.Middleware(opts.SessionMgr))
 			}
+
+			// Hermes Copilot runner — starts a hidden Hermes tmux session for the visible session.
+			r.Post("/hermes/start", func(w http.ResponseWriter, r *http.Request) {
+				var req struct {
+					Session string `json:"session"`
+					Mode    string `json:"mode,omitempty"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Session) == "" {
+					http.Error(w, "session is required", http.StatusBadRequest)
+					return
+				}
+				visible := strings.TrimSpace(req.Session)
+				hermesSession := tmux.HiddenHermesSessionPrefix() + sanitizeTmuxNamePart(visible)
+				if opts.Client.SessionExists(hermesSession) {
+					w.Header().Set("Content-Type", "application/json")
+					json.NewEncoder(w).Encode(map[string]interface{}{"session": hermesSession, "already_running": true})
+					return
+				}
+
+				content, _ := opts.Client.CapturePaneLines(visible, 120)
+				prompt := fmt.Sprintf(`Actúas como Hermes Copilot para Melmacia Dev.
+
+Sesión visible asociada: %s
+Modo solicitado: %s
+
+Contexto reciente de la sesión visible:
+---
+%s
+---
+
+Arranca en modo planning. No ejecutes acciones sensibles. Devuelve primero:
+1. objetivo inferido
+2. plan propuesto
+3. dudas/bloqueos
+4. siguiente acción segura recomendada
+
+Recuerda: tu sesión tmux es oculta y el panel de Melmacia Dev es la superficie de control.`, visible, req.Mode, content)
+
+				cmd := "hermes -p melmacia-dev chat --source tool"
+				if err := opts.Client.NewSessionWithCommand(hermesSession, cmd); err != nil {
+					http.Error(w, err.Error(), http.StatusInternalServerError)
+					return
+				}
+				go func() {
+					time.Sleep(1200 * time.Millisecond)
+					_ = opts.Client.SendKeys(hermesSession, prompt)
+				}()
+
+				w.Header().Set("Content-Type", "application/json")
+				json.NewEncoder(w).Encode(map[string]interface{}{"session": hermesSession, "already_running": false})
+			})
 
 			// Agent status — check which agents are installed/configured
 			r.Get("/agent-status", func(w http.ResponseWriter, r *http.Request) {

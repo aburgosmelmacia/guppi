@@ -232,9 +232,31 @@ func (c *Client) SelectPane(target string) error {
 	return err
 }
 
+// SessionExists reports whether a tmux session exists.
+func (c *Client) SessionExists(name string) bool {
+	_, err := c.Exec("has-session", "-t", name)
+	return err == nil
+}
+
 // NewSession creates a new tmux session with the given name (detached)
 func (c *Client) NewSession(name string) error {
 	_, err := c.Exec("new-session", "-d", "-s", name)
+	return err
+}
+
+// NewSessionWithCommand creates a detached tmux session running the given command.
+func (c *Client) NewSessionWithCommand(name string, command string) error {
+	_, err := c.Exec("new-session", "-d", "-s", name, command)
+	return err
+}
+
+// SendKeys sends literal text followed by Enter to a tmux target.
+func (c *Client) SendKeys(target string, text string) error {
+	_, err := c.Exec("send-keys", "-t", target, "-l", text)
+	if err != nil {
+		return err
+	}
+	_, err = c.Exec("send-keys", "-t", target, "Enter")
 	return err
 }
 
