@@ -12,6 +12,8 @@ interface TopBarProps {
   onOverview: () => void
   onSettings: () => void
   onNewSession?: () => void
+  onNewTask?: () => void
+  onNewTaskSession?: () => void
   onSplit?: () => void
   onFocus?: () => void
   onTasks?: () => void
@@ -36,6 +38,8 @@ export function TopBar({
   onOverview,
   onSettings,
   onNewSession,
+  onNewTask,
+  onNewTaskSession,
   onSplit,
   onFocus,
   onTasks,
@@ -48,6 +52,7 @@ export function TopBar({
 }: TopBarProps) {
   const actionable = events.filter(e => e.status === 'waiting' || e.status === 'error')
   const [expanded, setExpanded] = useState<string | null>(null)
+  const [createOpen, setCreateOpen] = useState(false)
   const { prefs } = usePreferences()
   const dismissTimers = useRef<Map<string, number>>(new Map())
 
@@ -84,15 +89,30 @@ export function TopBar({
 
         {/* New session + collapse sidebar */}
         <div className="flex items-center gap-1 shrink-0">
-          <button
-            onClick={() => onNewSession?.()}
-            title="New session"
-            className="p-1.5 rounded hover:bg-accent text-foreground transition-colors"
-          >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" />
-            </svg>
-          </button>
+          <div className="relative">
+            <button
+              onClick={() => setCreateOpen(o => !o)}
+              title="Crear"
+              className="p-1.5 rounded hover:bg-accent text-foreground transition-colors"
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" />
+              </svg>
+            </button>
+            {createOpen && (
+              <div className="absolute left-0 top-full mt-1 z-[9998] min-w-[230px] bg-card border border-border rounded-lg shadow-xl py-1 text-xs font-normal">
+                <button className="w-full text-left px-3 py-2 hover:bg-accent text-foreground" onClick={() => { setCreateOpen(false); onNewSession?.() }}>
+                  Crear sesión directa
+                </button>
+                <button className="w-full text-left px-3 py-2 hover:bg-accent text-foreground" onClick={() => { setCreateOpen(false); onNewTask?.() }}>
+                  Crear tarea
+                </button>
+                <button className="w-full text-left px-3 py-2 hover:bg-accent text-foreground" onClick={() => { setCreateOpen(false); onNewTaskSession?.() }}>
+                  Crear tarea y ejecutar sesión
+                </button>
+              </div>
+            )}
+          </div>
           {onSplit && (
             <button
               onClick={() => onSplit()}

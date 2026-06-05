@@ -7,6 +7,7 @@ import { TabbedView } from './components/TabbedView'
 import { NotionTasks } from './components/NotionTasks'
 import { QuickSwitcher } from './components/QuickSwitcher'
 import { NewSessionModal } from './components/NewSessionModal'
+import { NewTaskModal } from './components/NewTaskModal'
 import { TopBar } from './components/TopBar'
 import { StatusBar } from './components/StatusBar'
 import { Settings } from './components/Settings'
@@ -70,6 +71,7 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
   const updateAvailable = loadedVersionRef.current !== null && serverVersion !== null && serverVersion !== loadedVersionRef.current
   const [quickSwitcherOpen, setQuickSwitcherOpen] = useState(false)
   const [newSessionModalOpen, setNewSessionModalOpen] = useState(false)
+  const [newTaskMode, setNewTaskMode] = useState<'task' | 'task-session' | null>(null)
   const terminalContainerRef = useRef<HTMLDivElement>(null)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
     try { return localStorage.getItem('guppi:sidebar-collapsed') === 'true' } catch { return false }
@@ -347,6 +349,34 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
     setNewSessionModalOpen(true)
   }, [])
 
+  const handleCreateTask = useCallback(async (title: string, startSession: boolean) => {
+    const res = await fetch('/api/notion/tasks', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title }),
+    })
+    if (!res.ok) throw new Error(await res.text())
+    const task = await res.json()
+    try {
+      if (task.id) localStorage.setItem('guppi:notion:' + task.task_id, task.id)
+      if (task.title) localStorage.setItem('guppi:notion-title:' + task.task_id, task.title)
+    } catch {}
+
+    if (startSession) {
+      const start = await fetch('/api/session/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ task_id: task.task_id, title: task.title || title }),
+      })
+      if (!start.ok) throw new Error(await start.text())
+      await refresh()
+      navigateTo(null, 'fullscreen')
+    } else {
+      await refresh()
+      navigateTo(null, 'tasks')
+    }
+  }, [navigateTo, refresh])
+
   const handleCreateSession = useCallback(async (name: string, hostId?: string) => {
     setNewSessionModalOpen(false)
     try {
@@ -534,6 +564,13 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
           onClose={() => setNewSessionModalOpen(false)}
         />
       )}
+      {newTaskMode && (
+        <NewTaskModal
+          mode={newTaskMode}
+          onCreate={handleCreateTask}
+          onClose={() => setNewTaskMode(null)}
+        />
+      )}
       {/* TopBar - full width */}
       {(!terminalFullscreen || !prefs.fullscreen_hide_alerts) && (
         <TopBar
@@ -544,6 +581,8 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
           onOverview={() => navigateTo(null)}
           onSettings={navigateToSettings}
           onNewSession={openNewSessionModal}
+          onNewTask={() => setNewTaskMode('task')}
+          onNewTaskSession={() => setNewTaskMode('task-session')}
           onSplit={() => navigateTo(null, 'split')}
           onFocus={() => { setFullscreenTabIdx(0); navigateTo(null, 'fullscreen') }}
           onTasks={() => navigateTo(null, 'tasks')}

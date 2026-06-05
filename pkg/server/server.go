@@ -859,6 +859,119 @@ Tus objetivos:
 				})
 			})
 
+			// Create a Notion task in Tareas (MelmacIA)
+			r.Post("/notion/tasks", func(w http.ResponseWriter, r *http.Request) {
+				if opts.NotionToken == "" {
+					http.Error(w, "Notion token not configured", http.StatusServiceUnavailable)
+					return
+				}
+
+				var req struct {
+					Title    string `json:"title"`
+					DBID     string `json:"db_id,omitempty"`
+					PersonID string `json:"person_id,omitempty"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Title) == "" {
+					http.Error(w, "title is required", http.StatusBadRequest)
+					return
+				}
+				dbID := req.DBID
+				if dbID == "" {
+					dbID = "8be299c1-8910-41f0-90a2-c7de07f60218"
+				}
+				personID := req.PersonID
+				if personID == "" {
+					personID = "8acc5918-3e63-400c-8925-70f8f2753aa4"
+				}
+
+				// Fetch DB schema to find the title property and optional field names.
+				dbReq, _ := http.NewRequest("GET", "https://api.notion.com/v1/databases/"+dbID, nil)
+				dbReq.Header.Set("Authorization", "Bearer "+opts.NotionToken)
+				dbReq.Header.Set("Notion-Version", "2022-06-28")
+				dbResp, err := http.DefaultClient.Do(dbReq)
+				if err != nil {
+					http.Error(w, "notion schema failed", http.StatusBadGateway)
+					return
+				}
+				defer dbResp.Body.Close()
+				dbBody, _ := io.ReadAll(dbResp.Body)
+				if dbResp.StatusCode < 200 || dbResp.StatusCode >= 300 {
+					http.Error(w, "notion schema failed: "+string(dbBody), http.StatusBadGateway)
+					return
+				}
+				var db struct {
+					Properties map[string]struct {
+						Type string `json:"type"`
+					} `json:"properties"`
+				}
+				if err := json.Unmarshal(dbBody, &db); err != nil {
+					http.Error(w, "failed to parse notion schema", http.StatusBadGateway)
+					return
+				}
+				titleProp := ""
+				for name, prop := range db.Properties {
+					if prop.Type == "title" {
+						titleProp = name
+						break
+					}
+				}
+				if titleProp == "" {
+					http.Error(w, "notion title property not found", http.StatusBadGateway)
+					return
+				}
+
+				props := map[string]interface{}{
+					titleProp: map[string]interface{}{
+						"title": []map[string]interface{}{{"text": map[string]string{"content": strings.TrimSpace(req.Title)}}},
+					},
+				}
+				if _, ok := db.Properties["Estado"]; ok {
+					props["Estado"] = map[string]interface{}{"status": map[string]string{"name": "No iniciada"}}
+				}
+				if _, ok := db.Properties["Responsables"]; ok {
+					props["Responsables"] = map[string]interface{}{"people": []map[string]string{{"id": personID}}}
+				}
+
+				createBody, _ := json.Marshal(map[string]interface{}{
+					"parent":     map[string]string{"database_id": dbID},
+					"properties": props,
+				})
+				nreq, _ := http.NewRequest("POST", "https://api.notion.com/v1/pages", strings.NewReader(string(createBody)))
+				nreq.Header.Set("Authorization", "Bearer "+opts.NotionToken)
+				nreq.Header.Set("Notion-Version", "2022-06-28")
+				nreq.Header.Set("Content-Type", "application/json")
+				resp, err := http.DefaultClient.Do(nreq)
+				if err != nil {
+					http.Error(w, "notion create failed", http.StatusBadGateway)
+					return
+				}
+				defer resp.Body.Close()
+				bodyBytes, _ := io.ReadAll(resp.Body)
+				if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+					http.Error(w, "notion create failed: "+string(bodyBytes), http.StatusBadGateway)
+					return
+				}
+
+				var created struct {
+					ID         string                 `json:"id"`
+					Properties map[string]interface{} `json:"properties"`
+				}
+				json.Unmarshal(bodyBytes, &created)
+				taskID := strings.ReplaceAll(created.ID, "-", "")[:8]
+				if raw, ok := created.Properties["ID"].(map[string]interface{}); ok {
+					if uid, ok := raw["unique_id"].(map[string]interface{}); ok {
+						prefix, _ := uid["prefix"].(string)
+						num, _ := uid["number"].(float64)
+						if prefix != "" && num > 0 {
+							taskID = fmt.Sprintf("%s-%d", prefix, int(num))
+						}
+					}
+				}
+
+				w.Header().Set("Content-Type", "application/json")
+				json.NewEncoder(w).Encode(map[string]string{"id": created.ID, "task_id": taskID, "title": strings.TrimSpace(req.Title)})
+			})
+
 			// Notion tasks proxy — queries the Tareas (MelmacIA) database
 			r.Get("/notion/tasks", func(w http.ResponseWriter, r *http.Request) {
 				if opts.NotionToken == "" {
