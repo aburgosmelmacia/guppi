@@ -72,6 +72,8 @@ export function FullscreenView({
   const containerRef = useRef<HTMLDivElement>(null)
   const termRef = useRef<Terminal | null>(null)
   const wsRef = useRef<WebSocket | null>(null)
+  const bottomBarRef = useRef<HTMLDivElement>(null)
+  const tabButtonRefs = useRef<Map<number, HTMLButtonElement>>(new Map())
   const [currentIdx, setCurrentIdx] = useState(Math.max(0, Math.min(initialIndex, tabs.length - 1)))
 
   const currentTab = tabs[currentIdx]
@@ -350,10 +352,12 @@ export function FullscreenView({
     }
   }, [currentIdx, sessionName, prefs.theme, prefs.terminal.font_family, prefs.terminal.scrollback, currentTab?.windowIdx])
 
-  // ─── Auto-focus on session change ─────────────────────
+  // ─── Auto-focus and keep bottom session bar in sync ───
   useEffect(() => {
     setTimeout(() => {
       termRef.current?.focus()
+      const btn = tabButtonRefs.current.get(currentIdx)
+      btn?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' })
     }, 150)
   }, [currentIdx])
 
@@ -511,7 +515,7 @@ export function FullscreenView({
       </div>
 
       {/* Bottom indicator bar */}
-      <div style={{
+      <div ref={bottomBarRef} style={{
         display: 'flex', alignItems: 'center', gap: 6,
         padding: '6px 12px', background: 'var(--card)',
         borderTop: '1px solid var(--border)', flexShrink: 0,
@@ -533,6 +537,7 @@ export function FullscreenView({
 
         {tabs.map((tab, i) => (
           <button key={tab.id}
+            ref={el => { if (el) tabButtonRefs.current.set(i, el); else tabButtonRefs.current.delete(i) }}
             onClick={() => setCurrentIdx(i)}
             style={{
               display: 'flex', alignItems: 'center', gap: 4,
