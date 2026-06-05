@@ -445,6 +445,33 @@ Recuerda: tu sesión tmux es oculta y el panel de Melmacia Dev es la superficie 
 				json.NewEncoder(w).Encode(map[string]interface{}{"session": hermesSession, "already_running": false})
 			})
 
+			// Hermes Copilot chat — sends a user message to the hidden Hermes session.
+			r.Post("/hermes/message", func(w http.ResponseWriter, r *http.Request) {
+				var req struct {
+					Session string `json:"session"`
+					Message string `json:"message"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Session) == "" || strings.TrimSpace(req.Message) == "" {
+					http.Error(w, "session and message are required", http.StatusBadRequest)
+					return
+				}
+				target := strings.TrimSpace(req.Session)
+				if !strings.HasPrefix(target, tmux.HiddenHermesSessionPrefix()) {
+					http.Error(w, "not a Hermes hidden session", http.StatusBadRequest)
+					return
+				}
+				if !opts.Client.SessionExists(target) {
+					http.Error(w, "Hermes session is not running", http.StatusNotFound)
+					return
+				}
+				if err := opts.Client.SendKeys(target, strings.TrimSpace(req.Message)); err != nil {
+					http.Error(w, err.Error(), http.StatusInternalServerError)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				json.NewEncoder(w).Encode(map[string]bool{"ok": true})
+			})
+
 			// Agent status — check which agents are installed/configured
 			r.Get("/agent-status", func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")

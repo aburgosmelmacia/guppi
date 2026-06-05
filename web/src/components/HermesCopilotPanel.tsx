@@ -9,6 +9,7 @@ interface HermesSessionState {
   runnerStatus: RunnerStatus
   currentPlan: string[]
   lastAction: string
+  hermesSession?: string
   updatedAt: string
 }
 
@@ -66,10 +67,29 @@ function modeDescription(mode: HermesMode): string {
 export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose }: HermesCopilotPanelProps) {
   const [allState, setAllState] = useState<Record<string, HermesSessionState>>(() => loadState())
   const [starting, setStarting] = useState(false)
+  const [chatText, setChatText] = useState('')
+  const [message, setMessage] = useState('')
+  const [sending, setSending] = useState(false)
   const session = sessions.find(s => s.name === currentSessionName)
   const state = currentSessionName ? (allState[currentSessionName] || defaultState()) : defaultState()
 
   useEffect(() => { saveState(allState) }, [allState])
+
+  useEffect(() => {
+    if (!open || !state.hermesSession) return
+    let cancelled = false
+    const refresh = async () => {
+      try {
+        const res = await fetch(`/api/session/capture?name=${encodeURIComponent(state.hermesSession || '')}&lines=200`)
+        if (!res.ok) return
+        const data = await res.json()
+        if (!cancelled) setChatText(data.content || '')
+      } catch {}
+    }
+    refresh()
+    const id = window.setInterval(refresh, 2000)
+    return () => { cancelled = true; window.clearInterval(id) }
+  }, [open, state.hermesSession])
 
   const title = useMemo(() => {
     if (!currentSessionName) return 'Sin sesión activa'
@@ -107,6 +127,7 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
       const data = await res.json()
       updateSessionState({
         runnerStatus: 'running',
+        hermesSession: data.session,
         lastAction: data.already_running
           ? `Hermes ya estaba corriendo en ${data.session}`
           : `Hermes arrancado en sesión oculta ${data.session}`,
@@ -115,6 +136,26 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
       updateSessionState({ runnerStatus: 'failed', lastAction: e.message || 'Error arrancando Hermes' })
     } finally {
       setStarting(false)
+    }
+  }
+
+  const sendMessage = async () => {
+    if (!state.hermesSession || !message.trim() || sending) return
+    const text = message.trim()
+    setMessage('')
+    setSending(true)
+    updateSessionState({ runnerStatus: 'running', lastAction: 'Mensaje enviado a Hermes…' })
+    try {
+      const res = await fetch('/api/hermes/message', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ session: state.hermesSession, message: text }),
+      })
+      if (!res.ok) throw new Error(await res.text())
+    } catch (e: any) {
+      updateSessionState({ runnerStatus: 'failed', lastAction: e.message || 'Error enviando mensaje' })
+    } finally {
+      setSending(false)
     }
   }
 
@@ -182,10 +223,31 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
         </div>
       </div>
 
-      <div className="flex-1 min-h-0 overflow-auto p-3">
-        <div className="text-[10px] uppercase tracking-wide text-muted-foreground mb-2">Chat / decisiones</div>
-        <div className="rounded border border-border bg-background/40 p-3 text-xs text-muted-foreground leading-relaxed">
-          Próximo paso de implementación: conectar este panel con un endpoint de planning para que Hermes lea la sesión visible y proponga objetivo, plan, riesgos y preguntas.
+      <div className="flex-1 min-h-0 flex flex-col p-3 gap-2">
+        <div className="text-[10px] uppercase tracking-wide text-muted-foreground">Chat Hermes</div>
+        <pre className="flex-1 min-h-0 overflow-auto rounded border border-border bg-background/60 p-3 text-xs text-foreground whitespace-pre-wrap break-words leading-relaxed">
+          {chatText || (state.hermesSession ? 'Esperando salida de Hermes…' : 'Pulsa “Pedir plan” para arrancar Hermes y abrir el chat.')}
+        </pre>
+        <div className="flex gap-2 shrink-0">
+          <textarea
+            value={message}
+            disabled={!state.hermesSession || sending}
+            onChange={e => setMessage(e.target.value)}
+            onKeyDown={e => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault()
+                sendMessage()
+              }
+            }}
+            placeholder={state.hermesSession ? 'Escribe a Hermes…' : 'Arranca Hermes primero'}
+            className="flex-1 h-16 resize-none rounded border border-border bg-background px-2 py-1 text-xs text-foreground outline-none focus:border-primary disabled:opacity-50"
+          />
+          <button
+            disabled={!state.hermesSession || !message.trim() || sending}
+            onClick={sendMessage}
+            className="self-end rounded border border-border px-3 py-2 text-xs text-foreground hover:bg-accent disabled:text-muted-foreground disabled:opacity-50">
+            {sending ? '…' : 'Enviar'}
+          </button>
         </div>
       </div>
     </aside>
