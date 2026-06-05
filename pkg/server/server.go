@@ -910,28 +910,11 @@ Tus objetivos:
 					http.Error(w, "Notion token not configured", http.StatusServiceUnavailable)
 					return
 				}
-				usersReq, _ := http.NewRequest("GET", "https://api.notion.com/v1/users", nil)
-				usersReq.Header.Set("Authorization", "Bearer "+opts.NotionToken)
-				usersReq.Header.Set("Notion-Version", "2022-06-28")
-				usersResp, err := http.DefaultClient.Do(usersReq)
-				users := []map[string]string{}
-				if err == nil {
-					defer usersResp.Body.Close()
-					body, _ := io.ReadAll(usersResp.Body)
-					var parsed struct {
-						Results []struct {
-							ID   string   `json:"id"`
-							Name string   `json:"name"`
-							Type string   `json:"type"`
-							Bot  struct{} `json:"bot"`
-						} `json:"results"`
-					}
-					json.Unmarshal(body, &parsed)
-					for _, u := range parsed.Results {
-						if u.Name != "" {
-							users = append(users, map[string]string{"id": u.ID, "name": u.Name})
-						}
-					}
+				users := []map[string]string{
+					{"id": "8acc5918-3e63-400c-8925-70f8f2753aa4", "name": "Alberto Burgos"},
+					{"id": "8d33881f-cff1-4eb5-b9fb-0e465df64720", "name": "Andrés Novella"},
+					{"id": "97e51e26-420b-4d61-bf01-90b6f5ba9619", "name": "Carlos Ramírez"},
+					{"id": "f97bbc8e-c71d-4d6e-acf5-a66a2fa7b58b", "name": "Román Mestre"},
 				}
 				clients, _ := queryNotionTitleOptions("21adab3c-3dfb-4530-867a-a9a6a3949334")
 				projects, _ := queryNotionTitleOptions("756a3ab5-f72a-426a-a0e3-ffa082390845")
@@ -957,6 +940,7 @@ Tus objetivos:
 					Difficulty     string   `json:"difficulty,omitempty"`
 					EstimatedHours *float64 `json:"estimatedHours,omitempty"`
 					ResponsibleID  string   `json:"responsibleId,omitempty"`
+					ResponsibleIDs []string `json:"responsibleIds,omitempty"`
 					ClientID       string   `json:"clientId,omitempty"`
 					ProjectID      string   `json:"projectId,omitempty"`
 				}
@@ -1018,12 +1002,22 @@ Tus objetivos:
 					// Always create new tasks as No iniciada.
 					props["Estado"] = map[string]interface{}{"status": map[string]string{"name": "No iniciada"}}
 				}
-				responsibleID := personID
-				if req.ResponsibleID != "" {
-					responsibleID = req.ResponsibleID
+				responsibleIDs := req.ResponsibleIDs
+				if len(responsibleIDs) == 0 && req.ResponsibleID != "" {
+					responsibleIDs = []string{req.ResponsibleID}
+				}
+				if len(responsibleIDs) == 0 {
+					responsibleIDs = []string{personID}
 				}
 				if _, ok := db.Properties["Responsables"]; ok {
-					props["Responsables"] = map[string]interface{}{"people": []map[string]string{{"id": responsibleID}}}
+					people := []map[string]string{}
+					for _, id := range responsibleIDs {
+						id = strings.TrimSpace(id)
+						if id != "" {
+							people = append(people, map[string]string{"id": id})
+						}
+					}
+					props["Responsables"] = map[string]interface{}{"people": people}
 				}
 				if _, ok := db.Properties["Planificación"]; ok && req.PlanStart != "" {
 					date := map[string]string{"start": req.PlanStart}

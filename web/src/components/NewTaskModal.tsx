@@ -7,7 +7,7 @@ interface NewTaskFields {
   urgency?: string
   difficulty?: string
   estimatedHours?: number
-  responsibleId?: string
+  responsibleIds?: string[]
   clientId?: string
   projectId?: string
 }
@@ -39,7 +39,7 @@ export function NewTaskModal({ mode, onCreate, onClose }: NewTaskModalProps) {
   const [urgency, setUrgency] = useState('Media')
   const [difficulty, setDifficulty] = useState('Media')
   const [estimatedHours, setEstimatedHours] = useState('')
-  const [responsibleId, setResponsibleId] = useState('8acc5918-3e63-400c-8925-70f8f2753aa4')
+  const [responsibleIds, setResponsibleIds] = useState<string[]>(['8acc5918-3e63-400c-8925-70f8f2753aa4'])
   const [clientId, setClientId] = useState('')
   const [projectId, setProjectId] = useState('')
   const [responsibles, setResponsibles] = useState<Option[]>([])
@@ -49,6 +49,7 @@ export function NewTaskModal({ mode, onCreate, onClose }: NewTaskModalProps) {
   const inputRef = useRef<HTMLInputElement>(null)
   const startSession = mode === 'task-session'
   const invalidDateRange = !!planStart && !!planEnd && planStart > planEnd
+  const invalidResponsibles = responsibleIds.length === 0
 
   useEffect(() => { inputRef.current?.focus() }, [])
   useEffect(() => {
@@ -60,7 +61,7 @@ export function NewTaskModal({ mode, onCreate, onClose }: NewTaskModalProps) {
         setClients(data.clients || [])
         setProjects(data.projects || [])
         const alberto = (data.responsibles || []).find((u: Option) => u.id === '8acc5918-3e63-400c-8925-70f8f2753aa4' || /alberto/i.test(u.name))
-        if (alberto) setResponsibleId(alberto.id)
+        if (alberto) setResponsibleIds([alberto.id])
       })
       .catch(() => {})
   }, [])
@@ -74,7 +75,7 @@ export function NewTaskModal({ mode, onCreate, onClose }: NewTaskModalProps) {
 
   const handleSubmit = async () => {
     const trimmed = title.trim()
-    if (!trimmed || creating || invalidDateRange) return
+    if (!trimmed || creating || invalidDateRange || invalidResponsibles) return
     setCreating(true)
     try {
       await onCreate(trimmed, startSession, {
@@ -84,7 +85,7 @@ export function NewTaskModal({ mode, onCreate, onClose }: NewTaskModalProps) {
         urgency,
         difficulty,
         estimatedHours: estimatedHours.trim() ? Number(estimatedHours) : undefined,
-        responsibleId,
+        responsibleIds,
         clientId,
         projectId,
       })
@@ -142,12 +143,20 @@ export function NewTaskModal({ mode, onCreate, onClose }: NewTaskModalProps) {
                 className="mt-1 w-full text-sm text-foreground bg-input border border-border rounded px-2 py-1 outline-none focus:border-primary" />
             </label>
             <label className="text-xs text-muted-foreground">
-              Responsable
-              <select value={responsibleId} onChange={e => setResponsibleId(e.target.value)}
-                className="mt-1 w-full text-sm text-foreground bg-input border border-border rounded px-2 py-1 outline-none focus:border-primary">
-                {responsibles.length === 0 && <option value={responsibleId}>Alberto</option>}
-                {responsibles.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}
-              </select>
+              Responsables
+              <div className="mt-1 flex flex-col gap-1 bg-input border border-border rounded px-2 py-1.5">
+                {(responsibles.length ? responsibles : [{ id: '8acc5918-3e63-400c-8925-70f8f2753aa4', name: 'Alberto Burgos' }]).map(o => (
+                  <label key={o.id} className="flex items-center gap-2 text-sm text-foreground cursor-pointer">
+                    <input type="checkbox" checked={responsibleIds.includes(o.id)}
+                      onChange={e => {
+                        setResponsibleIds(prev => e.target.checked
+                          ? Array.from(new Set([...prev, o.id]))
+                          : prev.filter(id => id !== o.id))
+                      }} />
+                    {o.name}
+                  </label>
+                ))}
+              </div>
             </label>
             <label className="text-xs text-muted-foreground">
               Urgencia
@@ -200,6 +209,11 @@ export function NewTaskModal({ mode, onCreate, onClose }: NewTaskModalProps) {
                 La fecha de inicio no puede ser posterior a la fecha de fin.
               </div>
             )}
+            {invalidResponsibles && (
+              <div className="col-span-2 text-xs text-destructive">
+                Selecciona al menos un responsable.
+              </div>
+            )}
           </div>
         </div>
         <div className="py-2 px-4 border-t border-border flex justify-between items-center">
@@ -208,7 +222,7 @@ export function NewTaskModal({ mode, onCreate, onClose }: NewTaskModalProps) {
             <button onClick={onClose} className="text-xs text-muted-foreground hover:text-foreground px-3 py-1 rounded transition-colors">Cancel</button>
             <button
               onClick={handleSubmit}
-              disabled={!title.trim() || creating || invalidDateRange}
+              disabled={!title.trim() || creating || invalidDateRange || invalidResponsibles}
               className="text-xs text-foreground bg-primary/20 hover:bg-primary/30 border border-primary/40 px-3 py-1 rounded transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
             >
               {creating ? 'Creando…' : startSession ? 'Crear y ejecutar' : 'Crear tarea'}
