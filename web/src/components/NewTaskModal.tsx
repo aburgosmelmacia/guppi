@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { type CSSProperties, useEffect, useRef, useState } from 'react'
 
 interface NewTaskFields {
   planStart?: string
@@ -13,6 +13,17 @@ interface NewTaskFields {
 }
 
 interface Option { id: string; name: string }
+
+const LEVEL_STYLES: Record<string, { color: string; bg: string; border: string }> = {
+  Alta: { color: '#f85149', bg: 'rgba(248,81,73,0.12)', border: 'rgba(248,81,73,0.45)' },
+  Media: { color: '#d29922', bg: 'rgba(210,153,34,0.12)', border: 'rgba(210,153,34,0.45)' },
+  Baja: { color: '#3fb950', bg: 'rgba(63,185,80,0.12)', border: 'rgba(63,185,80,0.45)' },
+}
+
+function levelStyle(level: string): CSSProperties {
+  const s = LEVEL_STYLES[level] || LEVEL_STYLES.Media
+  return { color: s.color, background: s.bg, borderColor: s.border }
+}
 
 interface NewTaskModalProps {
   mode: 'task' | 'task-session'
@@ -37,6 +48,7 @@ export function NewTaskModal({ mode, onCreate, onClose }: NewTaskModalProps) {
   const [creating, setCreating] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
   const startSession = mode === 'task-session'
+  const invalidDateRange = !!planStart && !!planEnd && planStart > planEnd
 
   useEffect(() => { inputRef.current?.focus() }, [])
   useEffect(() => {
@@ -62,7 +74,7 @@ export function NewTaskModal({ mode, onCreate, onClose }: NewTaskModalProps) {
 
   const handleSubmit = async () => {
     const trimmed = title.trim()
-    if (!trimmed || creating) return
+    if (!trimmed || creating || invalidDateRange) return
     setCreating(true)
     try {
       await onCreate(trimmed, startSession, {
@@ -106,12 +118,22 @@ export function NewTaskModal({ mode, onCreate, onClose }: NewTaskModalProps) {
           <div className="grid grid-cols-2 gap-3 mt-3">
             <label className="text-xs text-muted-foreground">
               Plan inicio
-              <input type="date" value={planStart} onChange={e => setPlanStart(e.target.value)}
+              <input type="date" value={planStart} max={planEnd || undefined}
+                onChange={e => {
+                  const value = e.target.value
+                  setPlanStart(value)
+                  if (planEnd && value && value > planEnd) setPlanEnd(value)
+                }}
                 className="mt-1 w-full text-sm text-foreground bg-input border border-border rounded px-2 py-1 outline-none focus:border-primary" />
             </label>
             <label className="text-xs text-muted-foreground">
               Plan fin
-              <input type="date" value={planEnd} min={planStart || undefined} onChange={e => setPlanEnd(e.target.value)}
+              <input type="date" value={planEnd} min={planStart || undefined}
+                onChange={e => {
+                  const value = e.target.value
+                  if (planStart && value && value < planStart) return
+                  setPlanEnd(value)
+                }}
                 className="mt-1 w-full text-sm text-foreground bg-input border border-border rounded px-2 py-1 outline-none focus:border-primary" />
             </label>
             <label className="text-xs text-muted-foreground">
@@ -129,21 +151,27 @@ export function NewTaskModal({ mode, onCreate, onClose }: NewTaskModalProps) {
             </label>
             <label className="text-xs text-muted-foreground">
               Urgencia
-              <select value={urgency} onChange={e => setUrgency(e.target.value)}
-                className="mt-1 w-full text-sm text-foreground bg-input border border-border rounded px-2 py-1 outline-none focus:border-primary">
-                <option value="Alta">Alta</option>
-                <option value="Media">Media</option>
-                <option value="Baja">Baja</option>
-              </select>
+              <div className="mt-1 grid grid-cols-3 gap-1">
+                {['Alta','Media','Baja'].map(level => (
+                  <button key={level} type="button" onClick={() => setUrgency(level)}
+                    className="text-xs rounded px-2 py-1 border transition-colors"
+                    style={urgency === level ? levelStyle(level) : { borderColor: 'var(--border)', color: 'var(--muted-foreground)', background: 'transparent' }}>
+                    {level === 'Alta' ? '🔴' : level === 'Media' ? '🟠' : '🟢'} {level}
+                  </button>
+                ))}
+              </div>
             </label>
             <label className="text-xs text-muted-foreground">
               Dificultad
-              <select value={difficulty} onChange={e => setDifficulty(e.target.value)}
-                className="mt-1 w-full text-sm text-foreground bg-input border border-border rounded px-2 py-1 outline-none focus:border-primary">
-                <option value="Alta">Alta</option>
-                <option value="Media">Media</option>
-                <option value="Baja">Baja</option>
-              </select>
+              <div className="mt-1 grid grid-cols-3 gap-1">
+                {['Alta','Media','Baja'].map(level => (
+                  <button key={level} type="button" onClick={() => setDifficulty(level)}
+                    className="text-xs rounded px-2 py-1 border transition-colors"
+                    style={difficulty === level ? levelStyle(level) : { borderColor: 'var(--border)', color: 'var(--muted-foreground)', background: 'transparent' }}>
+                    {level === 'Alta' ? '▲' : level === 'Media' ? '◆' : '●'} {level}
+                  </button>
+                ))}
+              </div>
             </label>
             <label className="text-xs text-muted-foreground">
               Cliente
@@ -167,6 +195,11 @@ export function NewTaskModal({ mode, onCreate, onClose }: NewTaskModalProps) {
                 placeholder="Ej. 2.5"
                 className="mt-1 w-full text-sm text-foreground bg-input border border-border rounded px-2 py-1 outline-none focus:border-primary" />
             </label>
+            {invalidDateRange && (
+              <div className="col-span-2 text-xs text-destructive">
+                La fecha de inicio no puede ser posterior a la fecha de fin.
+              </div>
+            )}
           </div>
         </div>
         <div className="py-2 px-4 border-t border-border flex justify-between items-center">
@@ -175,7 +208,7 @@ export function NewTaskModal({ mode, onCreate, onClose }: NewTaskModalProps) {
             <button onClick={onClose} className="text-xs text-muted-foreground hover:text-foreground px-3 py-1 rounded transition-colors">Cancel</button>
             <button
               onClick={handleSubmit}
-              disabled={!title.trim() || creating}
+              disabled={!title.trim() || creating || invalidDateRange}
               className="text-xs text-foreground bg-primary/20 hover:bg-primary/30 border border-primary/40 px-3 py-1 rounded transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
             >
               {creating ? 'Creando…' : startSession ? 'Crear y ejecutar' : 'Crear tarea'}
