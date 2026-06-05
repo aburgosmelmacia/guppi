@@ -1,0 +1,336 @@
+# Hermes Copilot for Melmacia Dev — Plan
+
+## Objective
+
+Create a right-side assistant panel in Melmacia Dev powered by a dedicated Hermes profile. The assistant acts as a conservative copilot for progressing tasks, using the same tmux/session workspace the user uses, with optional semi-autonomous execution per task.
+
+The assistant must help move work forward faster while preserving human control over risky actions.
+
+## Product shape
+
+### Main UI
+
+- Add a right-side drawer/panel in Melmacia Dev: `Hermes Copilot`.
+- The panel can be opened/closed without leaving Focus/Tabs.
+- It shows:
+  - current task/session context
+  - task status and automation mode
+  - latest Hermes plan
+  - latest action taken
+  - blockers / questions
+  - controls: start, pause, resume, stop, take over, ask for plan
+
+### Task modes
+
+Each task/session can be in one of these modes:
+
+1. Manual
+   - Hermes can analyze and propose next steps.
+   - Hermes does not execute unless explicitly asked.
+
+2. Assisted
+   - Hermes proposes a plan and can perform small safe actions after confirmation.
+   - Default for sensitive or unclear tasks.
+
+3. Automatic
+   - Hermes attempts to advance autonomously.
+   - It should ask only when strictly necessary:
+     - unclear objective
+     - missing credentials/context
+     - irreversible/risky action
+     - infra change
+     - PR/deploy/push/release boundary
+
+### Session model
+
+Hermes should use the same sessions as the user, not separate hidden workspaces by default.
+
+Supported interactions:
+
+- inspect current terminal/session state
+- send input to an existing tmux pane/session
+- read task metadata from Notion/Melmacia Dev
+- update task progress/status
+- create/update internal plan
+- pause and hand back control to the user
+
+Important: Hermes must behave as another operator in the same workspace, so the UI should make clear when Hermes is acting.
+
+## Safety and governance
+
+### Hard constraints
+
+Hermes must not do these without explicit user authorization:
+
+- open or merge pull requests
+- push directly to protected/main branches
+- deploy to production
+- change infrastructure
+- create/delete cloud resources
+- modify secrets or credentials
+- run destructive database operations
+- perform irreversible actions
+
+### Default environment constraints
+
+- Work should happen in development/test environments by default.
+- Production actions require explicit confirmation.
+- Infrastructure changes require explicit confirmation even in development.
+- PR creation can be prepared locally, but not opened/submitted unless approved.
+
+### Allowed autonomous actions in Automatic mode
+
+Examples of actions Hermes may perform without asking, if task context is clear:
+
+- inspect files/logs
+- run read-only commands
+- write local code changes in a feature branch/worktree
+- run tests/lint/builds
+- update implementation notes
+- prepare a plan
+- create local commits if policy allows, but not push unless approved
+- update task progress with factual status
+
+## Hermes profile
+
+Create a dedicated Hermes profile, e.g. `hermes-melmacia-dev`.
+
+Profile responsibilities:
+
+- understand Melmacia Dev workflows
+- understand Notion task conventions
+- understand GUPPI/tmux session model
+- ask for objective/plan when missing
+- operate conservatively
+- keep a clear action log
+- summarize progress when handing off
+
+Profile prompt should include:
+
+- conservative execution policy
+- PR/deploy/infra restrictions
+- task mode semantics
+- how to use existing sessions
+- how to ask for clarification
+- how to report progress
+- when to stop
+
+## Architecture
+
+### Components
+
+1. Copilot UI panel
+   - React component mounted at app shell level.
+   - Can be opened from topbar and optionally per task/session.
+   - Shows current Hermes state and controls.
+
+2. Copilot backend API
+   - Endpoints to start/pause/resume/stop Hermes runs.
+   - Endpoints to read/update task automation settings.
+   - Endpoint to send Hermes input/actions to a session.
+
+3. Hermes runner
+   - Long-running/background process per task/session.
+   - Uses Hermes profile `hermes-melmacia-dev`.
+   - Writes structured events to GUPPI.
+
+4. Session bridge
+   - Allows Hermes to use the same tmux session/pane as the user.
+   - Must serialize/coordinate input to avoid collisions.
+   - UI indicates when Hermes is typing/running.
+
+5. Task state store
+   - Stores automation mode, runner status, last plan, last action, blockers.
+   - Can start in local GUPPI state; later sync key fields to Notion if useful.
+
+### State model
+
+Per task/session:
+
+```json
+{
+  "session": "TAR-1234",
+  "taskId": "TAR-1234",
+  "mode": "manual|assisted|automatic",
+  "runnerStatus": "idle|planning|running|waiting|paused|blocked|completed|failed",
+  "currentObjective": "...",
+  "currentPlan": ["..."],
+  "lastAction": "...",
+  "lastUpdated": "ISO timestamp",
+  "requiresApproval": false,
+  "approvalReason": "...",
+  "safetyLevel": "safe|needs-confirmation|forbidden"
+}
+```
+
+## Suggested flows
+
+### Enable automatic mode
+
+1. User opens task/session in Focus.
+2. User opens Hermes Copilot panel.
+3. User toggles `Automatic`.
+4. Hermes checks if objective is clear.
+5. If unclear, Hermes asks:
+   - objective
+   - expected output
+   - constraints
+6. Hermes proposes plan.
+7. If safe, Hermes begins executing.
+8. UI logs progress and current action.
+
+### Hermes needs approval
+
+Hermes stops and asks when it detects:
+
+- PR/push/deploy
+- infra change
+- production action
+- unclear requirement
+- credential issue
+- destructive action
+
+The panel shows:
+
+- requested action
+- why approval is needed
+- options: approve once, reject, modify plan, switch to manual
+
+### User takes over
+
+1. User clicks `Take over`.
+2. Hermes stops sending input.
+3. Session remains open in same state.
+4. Hermes records handoff summary.
+
+## Implementation phases
+
+### Phase 1 — Read-only copilot panel
+
+- Add right-side Hermes panel.
+- Show current session/task context.
+- Add task mode selector: Manual / Assisted / Automatic.
+- Store mode locally.
+- Add action log placeholder.
+- No autonomous execution yet.
+
+### Phase 2 — Planning mode
+
+- Add backend endpoint to request Hermes plan for current task/session.
+- Hermes reads current terminal/task context.
+- Hermes returns objective, plan, questions, risks.
+- UI displays plan and allows approve/edit.
+
+### Phase 3 — Controlled execution
+
+- Hermes can send commands/input to the same tmux session.
+- Add pause/stop/takeover controls.
+- Add visible `Hermes acting` indicator.
+- Add safety gate for PR/deploy/infra.
+
+### Phase 4 — Automatic task advancement
+
+- Automatic mode loop:
+  - inspect state
+  - update plan
+  - execute safe next step
+  - run checks
+  - update progress
+  - stop on blocker/approval need
+- Persist action history.
+- Notify user when attention is required.
+
+### Phase 5 — Team visibility
+
+- Task dashboard shows automation mode and Hermes status.
+- Add filters: automatic, blocked, waiting approval, running.
+- Optional Notion sync for automation status/progress.
+
+## Backlog
+
+### Epic 1: Copilot UI
+
+- Add right-side drawer/panel shell.
+- Add topbar button for Hermes.
+- Show current task/session metadata.
+- Add close/open behavior.
+- Add mode toggle.
+- Add action log.
+- Add approval prompt UI.
+
+### Epic 2: Task automation state
+
+- Define local state schema.
+- Persist per task/session.
+- Add API read/update.
+- Surface mode/status in Focus and Tasks.
+
+### Epic 3: Hermes profile
+
+- Define `hermes-melmacia-dev` profile prompt.
+- Add safety policy.
+- Add task planning behavior.
+- Add handoff summary format.
+
+### Epic 4: Session integration
+
+- Read current tmux pane/session context.
+- Send input to existing session safely.
+- Detect when user is active to avoid collisions.
+- Show Hermes activity indicator.
+
+### Epic 5: Safety gates
+
+- Detect risky commands/actions.
+- Require approval for PR/push/deploy/infra/secrets/production.
+- Add audit log for approved actions.
+
+### Epic 6: Automatic mode loop
+
+- Implement autonomous runner lifecycle.
+- Pause/resume/stop.
+- Ask only when necessary.
+- Update task progress.
+
+## Open decisions
+
+1. Where should automation state live initially?
+   - Local GUPPI state only
+   - Notion properties
+   - Both
+
+Recommendation: local first, Notion later for team visibility.
+
+2. Should Hermes type directly into the user-visible terminal or use a side channel?
+
+Recommendation: use visible terminal for transparency, with a clear activity indicator and input lock/coordination.
+
+3. Which shortcut opens Hermes Copilot?
+
+Recommendation: topbar button first; keyboard shortcut later after avoiding conflicts with terminal shortcuts.
+
+4. What is the minimum approval UI?
+
+Recommendation: approve/reject/modify plan from the right panel.
+
+5. Should Automatic mode be allowed to commit locally?
+
+Recommendation: yes for local commits only if explicitly enabled per task; no push/PR without approval.
+
+## Non-goals for first version
+
+- No production deploy automation.
+- No autonomous PR creation/opening.
+- No secret/infra modification.
+- No hidden sessions doing unobservable work.
+- No multi-agent scheduling across many tasks until one-task loop is stable.
+
+## Success criteria
+
+- User can open Hermes panel from Melmacia Dev.
+- User can set a task to Manual/Assisted/Automatic.
+- Hermes can create a plan from current session/task context.
+- Hermes can advance a task in development/test without unsafe actions.
+- Hermes stops and asks before PR/deploy/infra/production actions.
+- User can take over at any moment.
+- Other people can see which tasks are automatic/running/blocked.
