@@ -144,8 +144,10 @@ Profile prompt should include:
    - User and Hermes can hand control back and forth without changing sessions.
 
 5. Task state store
-   - Stores automation mode, runner status, last plan, last action, blockers.
-   - Can start in local GUPPI state; later sync key fields to Notion if useful.
+   - GUPPI/Melmacia Dev is the operational source of truth for Hermes automation state.
+   - Stores automation mode, runner status, last plan, last action, blockers, pending approvals and technical logs locally in GUPPI.
+   - Notion is updated only when Hermes has meaningful progress/documentation to record and there is a Notion task associated with the session.
+   - Sessions without an associated Notion task still work normally; their Hermes state remains local to GUPPI unless a task is linked later.
 
 ### State model
 
@@ -310,11 +312,13 @@ The panel shows:
 ## Open decisions
 
 1. Where should automation state live initially?
-   - Local GUPPI state only
-   - Notion properties
-   - Both
 
-Recommendation: local first, Notion later for team visibility.
+Decision: GUPPI/Melmacia Dev is the operational state store. Hermes mode, runner state, plan, approvals, blockers and technical activity live in GUPPI. Notion is not the source of truth for automation internals.
+
+Notion is used as a documentation/progress sink only when it makes sense:
+- if the session is linked to a Notion task, Hermes can write meaningful progress back to that task
+- if there is no associated task, Hermes continues locally without requiring Notion
+- if a task is linked later, relevant handoff/progress can be written then
 
 2. Should Hermes type directly into the user-visible terminal or use a side channel?
 
