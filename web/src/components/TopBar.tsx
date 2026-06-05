@@ -53,8 +53,27 @@ export function TopBar({
   const actionable = events.filter(e => e.status === 'waiting' || e.status === 'error')
   const [expanded, setExpanded] = useState<string | null>(null)
   const [createOpen, setCreateOpen] = useState(false)
+  const [createMenuPos, setCreateMenuPos] = useState<{ left: number; top: number }>({ left: 0, top: 0 })
   const { prefs } = usePreferences()
   const dismissTimers = useRef<Map<string, number>>(new Map())
+  const createButtonRef = useRef<HTMLButtonElement>(null)
+
+  useEffect(() => {
+    if (!createOpen) return
+    const close = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null
+      if (target?.closest?.('[data-create-menu]')) return
+      setCreateOpen(false)
+    }
+    window.addEventListener('mousedown', close, true)
+    return () => window.removeEventListener('mousedown', close, true)
+  }, [createOpen])
+
+  const toggleCreateMenu = () => {
+    const rect = createButtonRef.current?.getBoundingClientRect()
+    if (rect) setCreateMenuPos({ left: rect.left, top: rect.bottom + 6 })
+    setCreateOpen(o => !o)
+  }
 
   // Auto-dismiss completed events after configured seconds
   useEffect(() => {
@@ -89,9 +108,10 @@ export function TopBar({
 
         {/* New session + collapse sidebar */}
         <div className="flex items-center gap-1 shrink-0">
-          <div className="relative">
+          <div className="relative" data-create-menu>
             <button
-              onClick={() => setCreateOpen(o => !o)}
+              ref={createButtonRef}
+              onClick={toggleCreateMenu}
               title="Crear"
               className="p-1.5 rounded hover:bg-accent text-foreground transition-colors"
             >
@@ -100,7 +120,9 @@ export function TopBar({
               </svg>
             </button>
             {createOpen && (
-              <div className="absolute left-0 top-full mt-1 z-[9998] min-w-[230px] bg-card border border-border rounded-lg shadow-xl py-1 text-xs font-normal">
+              <div data-create-menu
+                className="fixed z-[10000] min-w-[230px] bg-card border border-border rounded-lg shadow-xl py-1 text-xs font-normal"
+                style={{ left: createMenuPos.left, top: createMenuPos.top }}>
                 <button className="w-full text-left px-3 py-2 hover:bg-accent text-foreground" onClick={() => { setCreateOpen(false); onNewSession?.() }}>
                   Crear sesión directa
                 </button>
