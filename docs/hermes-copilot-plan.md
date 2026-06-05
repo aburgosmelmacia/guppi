@@ -82,16 +82,36 @@ Hermes must not do these without explicit user authorization:
 
 ### Allowed autonomous actions in Automatic mode
 
-Examples of actions Hermes may perform without asking, if task context is clear:
+Decision: use a practical conservative policy.
+
+Hermes may perform local, reversible development/test actions without asking when it has control and the task context is clear:
 
 - inspect files/logs
 - run read-only commands
+- inspect repositories and local state
 - write local code changes in a feature branch/worktree
+- create local files
 - run tests/lint/builds
+- run development/test scripts
 - update implementation notes
-- prepare a plan
-- create local commits if policy allows, but not push unless approved
+- prepare or update a plan
+- update local GUPPI task automation state
 - update task progress with factual status
+- create local commits if the task policy allows it
+
+Hermes must ask for explicit approval before:
+
+- push
+- opening pull requests
+- merging pull requests
+- deploys
+- production actions
+- infrastructure/cloud changes
+- creating/deleting cloud resources
+- changing secrets or credentials
+- destructive database operations
+- migrations with production risk
+- changing shared sensitive configuration
 
 ## Hermes profile
 
@@ -303,8 +323,10 @@ The panel shows:
 
 ### Epic 5: Safety gates
 
+- Implement practical conservative policy.
+- Allow local reversible development/test actions while Hermes has control.
 - Detect risky commands/actions.
-- Require approval for PR/push/deploy/infra/secrets/production.
+- Require approval for PR/push/deploy/infra/secrets/production/destructive DB/shared sensitive config.
 - Add audit log for approved actions.
 
 ### Epic 6: Automatic mode loop
@@ -344,11 +366,21 @@ Rules:
 
 Recommendation: topbar button first; keyboard shortcut later after avoiding conflicts with terminal shortcuts.
 
-5. What is the minimum approval UI?
+5. What can Hermes do without explicit approval?
+
+Decision: practical conservative policy.
+
+Hermes may do local reversible development/test work autonomously while it has control: read, edit local files, run checks, execute dev/test scripts, update local state, and optionally create local commits if enabled for the task.
+
+Hermes must stop for explicit approval before push, PR, merge, deploy, production, infra/cloud, secrets, destructive DB actions, risky migrations or shared sensitive config changes.
+
+Future direction: add configurable permission levels per task after the first version is stable.
+
+6. What is the minimum approval UI?
 
 Recommendation: approve/reject/modify plan from the right panel.
 
-6. Should Automatic mode be allowed to commit locally?
+7. Should Automatic mode be allowed to commit locally?
 
 Recommendation: yes for local commits only if explicitly enabled per task; no push/PR without approval.
 
