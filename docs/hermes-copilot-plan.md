@@ -219,11 +219,15 @@ Hermes stops and asks when it detects:
 - credential issue
 - destructive action
 
-The panel shows:
+The panel shows a structured approval card:
 
 - requested action
 - why approval is needed
+- expected impact/risk
+- commands/changes Hermes intends to run when applicable
 - options: approve once, reject, modify plan, switch to manual
+
+Decision: approvals are not free-form chat messages. Sensitive actions must be approved through explicit structured UI controls so the action is clear and auditable.
 
 ### User takes over
 
@@ -296,7 +300,7 @@ The panel shows:
 - Add close/open behavior.
 - Add mode toggle.
 - Add action log.
-- Add approval prompt UI.
+- Add structured approval card UI.
 
 ### Epic 2: Task automation state
 
@@ -378,7 +382,16 @@ Future direction: add configurable permission levels per task after the first ve
 
 6. What is the minimum approval UI?
 
-Recommendation: approve/reject/modify plan from the right panel.
+Decision: structured approval cards in the right-side Copilot panel.
+
+Each approval card includes:
+- requested action
+- reason approval is required
+- expected impact/risk
+- commands or changes Hermes intends to run, when applicable
+- buttons: approve once, reject, modify plan, switch to manual
+
+Free-form chat approval is not enough for sensitive actions. Approvals should be explicit and auditable from UI controls.
 
 7. Should Automatic mode be allowed to commit locally?
 
