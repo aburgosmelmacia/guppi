@@ -370,7 +370,12 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
       const start = await fetch('/api/session/start', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ task_id: task.task_id, title: task.title || title }),
+        body: JSON.stringify({
+          task_id: task.task_id,
+          title: task.title || title,
+          body: fields.body || '',
+          attachments: fields.attachments || [],
+        }),
       })
       if (!start.ok) throw new Error(await start.text())
       await refresh()

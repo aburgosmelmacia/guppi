@@ -1,5 +1,7 @@
 import { type CSSProperties, useEffect, useRef, useState } from 'react'
 
+interface NewTaskAttachment { name: string; path: string }
+
 interface NewTaskFields {
   planStart?: string
   planEnd?: string
@@ -10,6 +12,8 @@ interface NewTaskFields {
   responsibleIds?: string[]
   clientId?: string
   projectId?: string
+  body?: string
+  attachments?: NewTaskAttachment[]
 }
 
 interface Option { id: string; name: string }
@@ -39,6 +43,8 @@ export function NewTaskModal({ mode, onCreate, onClose }: NewTaskModalProps) {
   const [urgency, setUrgency] = useState('Media')
   const [difficulty, setDifficulty] = useState('Media')
   const [estimatedHours, setEstimatedHours] = useState('')
+  const [body, setBody] = useState('')
+  const [files, setFiles] = useState<File[]>([])
   const [responsibleIds, setResponsibleIds] = useState<string[]>(['8acc5918-3e63-400c-8925-70f8f2753aa4'])
   const [clientId, setClientId] = useState('')
   const [projectId, setProjectId] = useState('')
@@ -78,6 +84,15 @@ export function NewTaskModal({ mode, onCreate, onClose }: NewTaskModalProps) {
     if (!trimmed || creating || invalidDateRange || invalidResponsibles) return
     setCreating(true)
     try {
+      const attachments: NewTaskAttachment[] = []
+      for (const file of files) {
+        const form = new FormData()
+        form.append('file', file)
+        const res = await fetch('/api/upload', { method: 'POST', body: form })
+        if (!res.ok) throw new Error('No se pudo subir ' + file.name)
+        const uploaded = await res.json()
+        attachments.push({ name: uploaded.name || file.name, path: uploaded.path })
+      }
       await onCreate(trimmed, startSession, {
         planStart,
         planEnd,
@@ -88,6 +103,8 @@ export function NewTaskModal({ mode, onCreate, onClose }: NewTaskModalProps) {
         responsibleIds,
         clientId,
         projectId,
+        body,
+        attachments,
       })
       onClose()
     } finally {
@@ -203,6 +220,22 @@ export function NewTaskModal({ mode, onCreate, onClose }: NewTaskModalProps) {
               <input type="number" min="0" step="0.5" value={estimatedHours} onChange={e => setEstimatedHours(e.target.value)}
                 placeholder="Ej. 2.5"
                 className="mt-1 w-full text-sm text-foreground bg-input border border-border rounded px-2 py-1 outline-none focus:border-primary" />
+            </label>
+            <label className="text-xs text-muted-foreground col-span-2">
+              Descripción / instrucciones
+              <textarea value={body} onChange={e => setBody(e.target.value)} rows={5}
+                placeholder="Describe qué hay que hacer, contexto, criterios de éxito, enlaces, dudas…"
+                className="mt-1 w-full text-sm text-foreground bg-input border border-border rounded px-2 py-1 outline-none focus:border-primary resize-y" />
+            </label>
+            <label className="text-xs text-muted-foreground col-span-2">
+              Adjuntos
+              <input type="file" multiple onChange={e => setFiles(Array.from(e.target.files || []))}
+                className="mt-1 w-full text-sm text-foreground bg-input border border-border rounded px-2 py-1 outline-none focus:border-primary" />
+              {files.length > 0 && (
+                <div className="mt-1 flex flex-wrap gap-1">
+                  {files.map(f => <span key={f.name + f.size} className="text-[11px] px-2 py-0.5 rounded border border-border text-muted-foreground">{f.name}</span>)}
+                </div>
+              )}
             </label>
             {invalidDateRange && (
               <div className="col-span-2 text-xs text-destructive">

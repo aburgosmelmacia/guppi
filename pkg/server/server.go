@@ -482,9 +482,14 @@ func Run(ctx context.Context, opts *Options) error {
 
 			r.Post("/session/start", func(w http.ResponseWriter, r *http.Request) {
 				var req struct {
-					TaskID    string `json:"task_id"`
-					Title     string `json:"title"`
-					Workspace string `json:"workspace,omitempty"`
+					TaskID      string `json:"task_id"`
+					Title       string `json:"title"`
+					Body        string `json:"body,omitempty"`
+					Workspace   string `json:"workspace,omitempty"`
+					Attachments []struct {
+						Name string `json:"name"`
+						Path string `json:"path"`
+					} `json:"attachments,omitempty"`
 				}
 				if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.TaskID == "" {
 					http.Error(w, "task_id is required", http.StatusBadRequest)
@@ -492,13 +497,29 @@ func Run(ctx context.Context, opts *Options) error {
 				}
 
 				// Inject system-level context from MEMORY.md for workspace setup
+				attachmentLines := []string{}
+				for _, a := range req.Attachments {
+					if a.Path != "" {
+						label := a.Name
+						if label == "" {
+							label = a.Path
+						}
+						attachmentLines = append(attachmentLines, fmt.Sprintf("- %s: %s", label, a.Path))
+					}
+				}
 				prompt := fmt.Sprintf(`Eres asistente de código encargado de la tarea %s: %s.
 
+Descripción / instrucciones:
+%s
+
+Adjuntos:
+%s
+
 Tus objetivos:
-1. Revisa la descripción de la tarea en Notion (si necesitas más contexto, pídelo)
+1. Revisa la descripción de la tarea en Notion y el contexto anterior
 2. Propón un plan de trabajo detallado
 3. Identifica dudas o puntos que necesiten aclaración
-4. Antes de empezar, crea un workspace aislado siguiendo las reglas del proyecto`, req.TaskID, req.Title)
+4. Antes de empezar, crea un workspace aislado siguiendo las reglas del proyecto`, req.TaskID, req.Title, strings.TrimSpace(req.Body), strings.Join(attachmentLines, "\n"))
 
 				sessionName := req.TaskID
 				if req.Workspace != "" {
@@ -943,6 +964,11 @@ Tus objetivos:
 					ResponsibleIDs []string `json:"responsibleIds,omitempty"`
 					ClientID       string   `json:"clientId,omitempty"`
 					ProjectID      string   `json:"projectId,omitempty"`
+					Body           string   `json:"body,omitempty"`
+					Attachments    []struct {
+						Name string `json:"name"`
+						Path string `json:"path"`
+					} `json:"attachments,omitempty"`
 				}
 				if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Title) == "" {
 					http.Error(w, "title is required", http.StatusBadRequest)
@@ -1045,10 +1071,46 @@ Tus objetivos:
 					props["Proyectos"] = map[string]interface{}{"relation": []map[string]string{{"id": req.ProjectID}}}
 				}
 
-				createBody, _ := json.Marshal(map[string]interface{}{
+				createPayload := map[string]interface{}{
 					"parent":     map[string]string{"database_id": dbID},
 					"properties": props,
-				})
+				}
+				children := []map[string]interface{}{}
+				if strings.TrimSpace(req.Body) != "" {
+					children = append(children, map[string]interface{}{
+						"object": "block",
+						"type":   "paragraph",
+						"paragraph": map[string]interface{}{"rich_text": []map[string]interface{}{{
+							"type": "text",
+							"text": map[string]string{"content": strings.TrimSpace(req.Body)},
+						}}},
+					})
+				}
+				if len(req.Attachments) > 0 {
+					lines := []string{"Adjuntos:"}
+					for _, a := range req.Attachments {
+						if a.Path == "" {
+							continue
+						}
+						label := a.Name
+						if label == "" {
+							label = a.Path
+						}
+						lines = append(lines, fmt.Sprintf("- %s: %s", label, a.Path))
+					}
+					children = append(children, map[string]interface{}{
+						"object": "block",
+						"type":   "paragraph",
+						"paragraph": map[string]interface{}{"rich_text": []map[string]interface{}{{
+							"type": "text",
+							"text": map[string]string{"content": strings.Join(lines, "\n")},
+						}}},
+					})
+				}
+				if len(children) > 0 {
+					createPayload["children"] = children
+				}
+				createBody, _ := json.Marshal(createPayload)
 				nreq, _ := http.NewRequest("POST", "https://api.notion.com/v1/pages", strings.NewReader(string(createBody)))
 				nreq.Header.Set("Authorization", "Bearer "+opts.NotionToken)
 				nreq.Header.Set("Notion-Version", "2022-06-28")
