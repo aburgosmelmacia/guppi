@@ -56,6 +56,8 @@ Supported interactions:
 
 Important: Hermes must behave as another operator in the same workspace, so the UI should make clear when Hermes is acting.
 
+Closed decision: Hermes always acts in the visible terminal/session, not in a hidden technical session. The user must be able to take over from Hermes at any moment, and Hermes must be able to take over from the user later in the same session. Hermes reads the visible session output and injects input into that same session. Its decisions, plan, rationale, questions and handoff notes are shown in the right-side Copilot chat panel.
+
 ## Safety and governance
 
 ### Hard constraints
@@ -135,9 +137,11 @@ Profile prompt should include:
    - Writes structured events to GUPPI.
 
 4. Session bridge
-   - Allows Hermes to use the same tmux session/pane as the user.
+   - Allows Hermes to use the same visible tmux session/pane as the user.
+   - Hermes reads terminal output from the active session and injects input into that same session.
    - Must serialize/coordinate input to avoid collisions.
    - UI indicates when Hermes is typing/running.
+   - User and Hermes can hand control back and forth without changing sessions.
 
 5. Task state store
    - Stores automation mode, runner status, last plan, last action, blockers.
@@ -200,8 +204,17 @@ The panel shows:
 
 1. User clicks `Take over`.
 2. Hermes stops sending input.
-3. Session remains open in same state.
-4. Hermes records handoff summary.
+3. Session remains open in the same visible terminal state.
+4. Hermes records handoff summary in the Copilot chat panel.
+5. User continues directly in the same session.
+
+### Hermes takes over
+
+1. User asks Hermes to continue from the Copilot panel.
+2. Hermes reads the current visible terminal output and the last handoff/context.
+3. Hermes states its next intended action in the Copilot panel.
+4. Hermes injects input into the same visible terminal session.
+5. The Copilot panel keeps showing decisions, plan changes, questions and safety stops.
 
 ## Implementation phases
 
@@ -223,9 +236,11 @@ The panel shows:
 
 ### Phase 3 — Controlled execution
 
-- Hermes can send commands/input to the same tmux session.
+- Hermes can send commands/input to the same visible tmux session.
+- Hermes can read output from that same session.
 - Add pause/stop/takeover controls.
-- Add visible `Hermes acting` indicator.
+- Add `Hermes acting` indicator directly in the session UI.
+- Add Copilot chat messages for every meaningful decision/action.
 - Add safety gate for PR/deploy/infra.
 
 ### Phase 4 — Automatic task advancement
@@ -303,7 +318,7 @@ Recommendation: local first, Notion later for team visibility.
 
 2. Should Hermes type directly into the user-visible terminal or use a side channel?
 
-Recommendation: use visible terminal for transparency, with a clear activity indicator and input lock/coordination.
+Decision: Hermes must always use the user-visible terminal/session. No hidden execution session for normal operation. The right-side Copilot panel is for conversation, decisions, plans, approvals and handoff notes; execution happens in the same tmux session the user sees.
 
 3. Which shortcut opens Hermes Copilot?
 
@@ -322,7 +337,7 @@ Recommendation: yes for local commits only if explicitly enabled per task; no pu
 - No production deploy automation.
 - No autonomous PR creation/opening.
 - No secret/infra modification.
-- No hidden sessions doing unobservable work.
+- No hidden sessions doing unobservable work for normal task execution.
 - No multi-agent scheduling across many tasks until one-task loop is stable.
 
 ## Success criteria
