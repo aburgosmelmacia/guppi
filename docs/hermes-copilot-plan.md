@@ -139,7 +139,10 @@ Profile prompt should include:
 4. Session bridge
    - Allows Hermes to use the same visible tmux session/pane as the user.
    - Hermes reads terminal output from the active session and injects input into that same session.
-   - Must serialize/coordinate input to avoid collisions.
+   - Uses an explicit control lock: either the user has control or Hermes has control.
+   - If the user types while Hermes has control, Hermes pauses immediately and control returns to the user.
+   - Hermes shows intended actions in the Copilot panel before/while acting.
+   - Normal safe actions may execute directly while Hermes has control; sensitive actions require approval.
    - UI indicates when Hermes is typing/running.
    - User and Hermes can hand control back and forth without changing sessions.
 
@@ -292,8 +295,10 @@ The panel shows:
 ### Epic 4: Session integration
 
 - Read current tmux pane/session context.
-- Send input to existing session safely.
-- Detect when user is active to avoid collisions.
+- Send input to existing visible session safely.
+- Implement explicit user/Hermes control lock.
+- Pause Hermes immediately when user types.
+- Show Hermes intended/current action in the Copilot panel.
 - Show Hermes activity indicator.
 
 ### Epic 5: Safety gates
@@ -324,15 +329,26 @@ Notion is used as a documentation/progress sink only when it makes sense:
 
 Decision: Hermes must always use the user-visible terminal/session. No hidden execution session for normal operation. The right-side Copilot panel is for conversation, decisions, plans, approvals and handoff notes; execution happens in the same tmux session the user sees.
 
-3. Which shortcut opens Hermes Copilot?
+3. How should Hermes avoid input collisions with the user?
+
+Decision: use an explicit control lock, with actions visible in the Copilot panel.
+
+Rules:
+- either the user has control or Hermes has control
+- when Hermes has control, it may inject safe terminal input into the visible session
+- if the user types/clicks to take over, Hermes pauses immediately
+- Hermes displays the intended/current action in the right-side Copilot chat/panel
+- sensitive actions still require explicit approval
+
+4. Which shortcut opens Hermes Copilot?
 
 Recommendation: topbar button first; keyboard shortcut later after avoiding conflicts with terminal shortcuts.
 
-4. What is the minimum approval UI?
+5. What is the minimum approval UI?
 
 Recommendation: approve/reject/modify plan from the right panel.
 
-5. Should Automatic mode be allowed to commit locally?
+6. Should Automatic mode be allowed to commit locally?
 
 Recommendation: yes for local commits only if explicitly enabled per task; no push/PR without approval.
 
