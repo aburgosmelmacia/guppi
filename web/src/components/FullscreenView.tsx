@@ -36,6 +36,28 @@ interface FullscreenViewProps {
 const globalSummaryCache = new Map<string, string>()
 const globalLoadingSessions = new Set<string>()
 const globalPreloadedSessions = new Set<string>()
+const FOCUS_TIME_KEY = 'guppi:focus-time-seconds'
+
+function loadFocusTimes(): Record<string, number> {
+  try {
+    const raw = localStorage.getItem(FOCUS_TIME_KEY)
+    return raw ? JSON.parse(raw) : {}
+  } catch { return {} }
+}
+
+function saveFocusTimes(times: Record<string, number>) {
+  try { localStorage.setItem(FOCUS_TIME_KEY, JSON.stringify(times)) } catch {}
+}
+
+function formatDuration(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds))
+  const h = Math.floor(s / 3600)
+  const m = Math.floor((s % 3600) / 60)
+  const sec = s % 60
+  if (h > 0) return `${h}h ${String(m).padStart(2, '0')}m`
+  if (m > 0) return `${m}m ${String(sec).padStart(2, '0')}s`
+  return `${sec}s`
+}
 
 function renderClickableText(text: string) {
   const urlRe = /(https?:\/\/[^\s<>()]+|www\.[^\s<>()]+)/gi
@@ -84,9 +106,16 @@ export function FullscreenView({
   const [summaryError, setSummaryError] = useState<string | null>(null)
   const [killing, setKilling] = useState(false)
   const [renaming, setRenaming] = useState(false)
+  const [nowMs, setNowMs] = useState(Date.now())
+  const focusTimesRef = useRef<Record<string, number>>(loadFocusTimes())
+  const focusStartedAtRef = useRef(Date.now())
   const currentSessionRef = useRef(sessionName)
   const previousSessionRef = useRef<string>('')
   currentSessionRef.current = sessionName
+
+  const baseFocusSeconds = sessionName ? (focusTimesRef.current[sessionName] || 0) : 0
+  const liveFocusSeconds = sessionName ? Math.floor((nowMs - focusStartedAtRef.current) / 1000) : 0
+  const currentFocusSeconds = baseFocusSeconds + liveFocusSeconds
 
   // ─── Fetch AI summary (cached per session) ─────────────
   const fetchSummary = async (name: string, force = false) => {
@@ -133,6 +162,23 @@ export function FullscreenView({
     }
   }
 
+  const flushFocusTime = (name: string) => {
+    if (!name) return
+    const elapsed = Math.max(0, Math.floor((Date.now() - focusStartedAtRef.current) / 1000))
+    if (elapsed <= 0) return
+    focusTimesRef.current = {
+      ...focusTimesRef.current,
+      [name]: (focusTimesRef.current[name] || 0) + elapsed,
+    }
+    saveFocusTimes(focusTimesRef.current)
+    focusStartedAtRef.current = Date.now()
+  }
+
+  useEffect(() => {
+    const tick = window.setInterval(() => setNowMs(Date.now()), 1000)
+    return () => window.clearInterval(tick)
+  }, [])
+
   // Preload summaries for all tabs in background (concurrent, limited)
   useEffect(() => {
     const load = async () => {
@@ -153,9 +199,12 @@ export function FullscreenView({
   useEffect(() => {
     const previous = previousSessionRef.current
     if (previous && previous !== sessionName) {
+      flushFocusTime(previous)
       globalSummaryCache.delete(previous)
       fetchSummary(previous, true)
     }
+    focusStartedAtRef.current = Date.now()
+    setNowMs(Date.now())
     previousSessionRef.current = sessionName
 
     if (!sessionName) return
@@ -175,6 +224,7 @@ export function FullscreenView({
     return () => {
       const name = currentSessionRef.current
       if (!name) return
+      flushFocusTime(name)
       globalSummaryCache.delete(name)
       const qs = new URLSearchParams({ name, force: '1' })
       fetch(`/api/session/summarize?${qs.toString()}`, {
@@ -369,6 +419,10 @@ export function FullscreenView({
     setKilling(true)
     try {
       await onKillSession(sessionName)
+      flushFocusTime(sessionName)
+      const { [sessionName]: _removed, ...rest } = focusTimesRef.current
+      focusTimesRef.current = rest
+      saveFocusTimes(focusTimesRef.current)
       globalSummaryCache.delete(sessionName)
       globalPreloadedSessions.delete(sessionName)
       setCurrentIdx(i => {
@@ -388,6 +442,14 @@ export function FullscreenView({
     try {
       await onRenameSession(sessionName, next)
       const cached = globalSummaryCache.get(sessionName)
+      flushFocusTime(sessionName)
+      const previousFocusSeconds = focusTimesRef.current[sessionName]
+      if (previousFocusSeconds) {
+        focusTimesRef.current = { ...focusTimesRef.current, [next]: previousFocusSeconds }
+        delete focusTimesRef.current[sessionName]
+        saveFocusTimes(focusTimesRef.current)
+      }
+      focusStartedAtRef.current = Date.now()
       if (cached) {
         globalSummaryCache.set(next, cached)
         globalSummaryCache.delete(sessionName)
@@ -470,6 +532,15 @@ export function FullscreenView({
             display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0,
           }}>
             <span>{currentTab?.name || sessionName}</span>
+            {sessionName && (
+              <span title="Tiempo acumulado en Focus para esta sesión" style={{
+                color: 'var(--muted-foreground)', fontSize: 10,
+                border: '1px solid var(--border)', borderRadius: 999,
+                padding: '1px 6px', whiteSpace: 'nowrap',
+              }}>
+                ⏱ {formatDuration(currentFocusSeconds)}
+              </span>
+            )}
             {currentTab?.needsAttention && (
               <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--warning)',
                 animation: 'pulse 1.5s ease-in-out infinite' }} />
@@ -596,7 +667,8 @@ export function FullscreenView({
             {tab.active && !tab.needsAttention && !tab.hasError && (
               <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--success)' }} />
             )}
-            {tab.name}
+            <span>{tab.name}</span>
+            <span style={{ opacity: 0.7, fontSize: 10 }}>⏱ {formatDuration((focusTimesRef.current[tab.sessionName] || 0) + (tab.sessionName === sessionName ? liveFocusSeconds : 0))}</span>
           </button>
         ))}
       </div>
