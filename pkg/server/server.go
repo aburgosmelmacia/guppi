@@ -859,6 +859,86 @@ Tus objetivos:
 				})
 			})
 
+			queryNotionTitleOptions := func(dbID string) ([]map[string]string, error) {
+				bodyBytes, _ := json.Marshal(map[string]interface{}{"page_size": 100})
+				nreq, _ := http.NewRequest("POST", "https://api.notion.com/v1/databases/"+dbID+"/query", strings.NewReader(string(bodyBytes)))
+				nreq.Header.Set("Authorization", "Bearer "+opts.NotionToken)
+				nreq.Header.Set("Notion-Version", "2022-06-28")
+				nreq.Header.Set("Content-Type", "application/json")
+				resp, err := http.DefaultClient.Do(nreq)
+				if err != nil {
+					return nil, err
+				}
+				defer resp.Body.Close()
+				respBody, _ := io.ReadAll(resp.Body)
+				if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+					return nil, fmt.Errorf("notion query failed: %s", string(respBody))
+				}
+				var page struct {
+					Results []struct {
+						ID         string `json:"id"`
+						Properties map[string]struct {
+							Type  string `json:"type"`
+							Title []struct {
+								PlainText string `json:"plain_text"`
+							} `json:"title"`
+						} `json:"properties"`
+					} `json:"results"`
+				}
+				if err := json.Unmarshal(respBody, &page); err != nil {
+					return nil, err
+				}
+				options := []map[string]string{}
+				for _, r := range page.Results {
+					label := ""
+					for _, p := range r.Properties {
+						if p.Type == "title" && len(p.Title) > 0 {
+							label = p.Title[0].PlainText
+							break
+						}
+					}
+					if label != "" {
+						options = append(options, map[string]string{"id": r.ID, "name": label})
+					}
+				}
+				return options, nil
+			}
+
+			// Options for creating Notion tasks: people, clients and projects.
+			r.Get("/notion/task-options", func(w http.ResponseWriter, r *http.Request) {
+				if opts.NotionToken == "" {
+					http.Error(w, "Notion token not configured", http.StatusServiceUnavailable)
+					return
+				}
+				usersReq, _ := http.NewRequest("GET", "https://api.notion.com/v1/users", nil)
+				usersReq.Header.Set("Authorization", "Bearer "+opts.NotionToken)
+				usersReq.Header.Set("Notion-Version", "2022-06-28")
+				usersResp, err := http.DefaultClient.Do(usersReq)
+				users := []map[string]string{}
+				if err == nil {
+					defer usersResp.Body.Close()
+					body, _ := io.ReadAll(usersResp.Body)
+					var parsed struct {
+						Results []struct {
+							ID   string   `json:"id"`
+							Name string   `json:"name"`
+							Type string   `json:"type"`
+							Bot  struct{} `json:"bot"`
+						} `json:"results"`
+					}
+					json.Unmarshal(body, &parsed)
+					for _, u := range parsed.Results {
+						if u.Name != "" {
+							users = append(users, map[string]string{"id": u.ID, "name": u.Name})
+						}
+					}
+				}
+				clients, _ := queryNotionTitleOptions("21adab3c-3dfb-4530-867a-a9a6a3949334")
+				projects, _ := queryNotionTitleOptions("756a3ab5-f72a-426a-a0e3-ffa082390845")
+				w.Header().Set("Content-Type", "application/json")
+				json.NewEncoder(w).Encode(map[string]interface{}{"responsibles": users, "clients": clients, "projects": projects})
+			})
+
 			// Create a Notion task in Tareas (MelmacIA)
 			r.Post("/notion/tasks", func(w http.ResponseWriter, r *http.Request) {
 				if opts.NotionToken == "" {
@@ -872,9 +952,13 @@ Tus objetivos:
 					PersonID       string   `json:"person_id,omitempty"`
 					PlanStart      string   `json:"planStart,omitempty"`
 					PlanEnd        string   `json:"planEnd,omitempty"`
+					DueDate        string   `json:"dueDate,omitempty"`
 					Urgency        string   `json:"urgency,omitempty"`
 					Difficulty     string   `json:"difficulty,omitempty"`
 					EstimatedHours *float64 `json:"estimatedHours,omitempty"`
+					ResponsibleID  string   `json:"responsibleId,omitempty"`
+					ClientID       string   `json:"clientId,omitempty"`
+					ProjectID      string   `json:"projectId,omitempty"`
 				}
 				if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Title) == "" {
 					http.Error(w, "title is required", http.StatusBadRequest)
@@ -931,10 +1015,15 @@ Tus objetivos:
 					},
 				}
 				if _, ok := db.Properties["Estado"]; ok {
+					// Always create new tasks as No iniciada.
 					props["Estado"] = map[string]interface{}{"status": map[string]string{"name": "No iniciada"}}
 				}
+				responsibleID := personID
+				if req.ResponsibleID != "" {
+					responsibleID = req.ResponsibleID
+				}
 				if _, ok := db.Properties["Responsables"]; ok {
-					props["Responsables"] = map[string]interface{}{"people": []map[string]string{{"id": personID}}}
+					props["Responsables"] = map[string]interface{}{"people": []map[string]string{{"id": responsibleID}}}
 				}
 				if _, ok := db.Properties["Planificación"]; ok && req.PlanStart != "" {
 					date := map[string]string{"start": req.PlanStart}
@@ -951,6 +1040,15 @@ Tus objetivos:
 				}
 				if _, ok := db.Properties["Estimación (h)"]; ok && req.EstimatedHours != nil {
 					props["Estimación (h)"] = map[string]interface{}{"number": *req.EstimatedHours}
+				}
+				if _, ok := db.Properties["Fecha límite"]; ok && req.DueDate != "" {
+					props["Fecha límite"] = map[string]interface{}{"date": map[string]string{"start": req.DueDate}}
+				}
+				if _, ok := db.Properties["Clientes"]; ok && req.ClientID != "" {
+					props["Clientes"] = map[string]interface{}{"relation": []map[string]string{{"id": req.ClientID}}}
+				}
+				if _, ok := db.Properties["Proyectos"]; ok && req.ProjectID != "" {
+					props["Proyectos"] = map[string]interface{}{"relation": []map[string]string{{"id": req.ProjectID}}}
 				}
 
 				createBody, _ := json.Marshal(map[string]interface{}{

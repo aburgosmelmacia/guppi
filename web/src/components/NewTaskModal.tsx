@@ -3,10 +3,16 @@ import { useEffect, useRef, useState } from 'react'
 interface NewTaskFields {
   planStart?: string
   planEnd?: string
+  dueDate?: string
   urgency?: string
   difficulty?: string
   estimatedHours?: number
+  responsibleId?: string
+  clientId?: string
+  projectId?: string
 }
+
+interface Option { id: string; name: string }
 
 interface NewTaskModalProps {
   mode: 'task' | 'task-session'
@@ -18,14 +24,34 @@ export function NewTaskModal({ mode, onCreate, onClose }: NewTaskModalProps) {
   const [title, setTitle] = useState('')
   const [planStart, setPlanStart] = useState(() => new Date().toISOString().slice(0, 10))
   const [planEnd, setPlanEnd] = useState('')
+  const [dueDate, setDueDate] = useState('')
   const [urgency, setUrgency] = useState('Media')
   const [difficulty, setDifficulty] = useState('Media')
   const [estimatedHours, setEstimatedHours] = useState('')
+  const [responsibleId, setResponsibleId] = useState('8acc5918-3e63-400c-8925-70f8f2753aa4')
+  const [clientId, setClientId] = useState('')
+  const [projectId, setProjectId] = useState('')
+  const [responsibles, setResponsibles] = useState<Option[]>([])
+  const [clients, setClients] = useState<Option[]>([])
+  const [projects, setProjects] = useState<Option[]>([])
   const [creating, setCreating] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
   const startSession = mode === 'task-session'
 
   useEffect(() => { inputRef.current?.focus() }, [])
+  useEffect(() => {
+    fetch('/api/notion/task-options')
+      .then(r => r.ok ? r.json() : null)
+      .then(data => {
+        if (!data) return
+        setResponsibles(data.responsibles || [])
+        setClients(data.clients || [])
+        setProjects(data.projects || [])
+        const alberto = (data.responsibles || []).find((u: Option) => u.id === '8acc5918-3e63-400c-8925-70f8f2753aa4' || /alberto/i.test(u.name))
+        if (alberto) setResponsibleId(alberto.id)
+      })
+      .catch(() => {})
+  }, [])
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); onClose() }
@@ -42,9 +68,13 @@ export function NewTaskModal({ mode, onCreate, onClose }: NewTaskModalProps) {
       await onCreate(trimmed, startSession, {
         planStart,
         planEnd,
+        dueDate,
         urgency,
         difficulty,
         estimatedHours: estimatedHours.trim() ? Number(estimatedHours) : undefined,
+        responsibleId,
+        clientId,
+        projectId,
       })
       onClose()
     } finally {
@@ -85,6 +115,19 @@ export function NewTaskModal({ mode, onCreate, onClose }: NewTaskModalProps) {
                 className="mt-1 w-full text-sm text-foreground bg-input border border-border rounded px-2 py-1 outline-none focus:border-primary" />
             </label>
             <label className="text-xs text-muted-foreground">
+              Fecha límite
+              <input type="date" value={dueDate} onChange={e => setDueDate(e.target.value)}
+                className="mt-1 w-full text-sm text-foreground bg-input border border-border rounded px-2 py-1 outline-none focus:border-primary" />
+            </label>
+            <label className="text-xs text-muted-foreground">
+              Responsable
+              <select value={responsibleId} onChange={e => setResponsibleId(e.target.value)}
+                className="mt-1 w-full text-sm text-foreground bg-input border border-border rounded px-2 py-1 outline-none focus:border-primary">
+                {responsibles.length === 0 && <option value={responsibleId}>Alberto</option>}
+                {responsibles.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}
+              </select>
+            </label>
+            <label className="text-xs text-muted-foreground">
               Urgencia
               <select value={urgency} onChange={e => setUrgency(e.target.value)}
                 className="mt-1 w-full text-sm text-foreground bg-input border border-border rounded px-2 py-1 outline-none focus:border-primary">
@@ -100,6 +143,22 @@ export function NewTaskModal({ mode, onCreate, onClose }: NewTaskModalProps) {
                 <option value="Alta">Alta</option>
                 <option value="Media">Media</option>
                 <option value="Baja">Baja</option>
+              </select>
+            </label>
+            <label className="text-xs text-muted-foreground">
+              Cliente
+              <select value={clientId} onChange={e => setClientId(e.target.value)}
+                className="mt-1 w-full text-sm text-foreground bg-input border border-border rounded px-2 py-1 outline-none focus:border-primary">
+                <option value="">Sin cliente</option>
+                {clients.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}
+              </select>
+            </label>
+            <label className="text-xs text-muted-foreground">
+              Proyecto
+              <select value={projectId} onChange={e => setProjectId(e.target.value)}
+                className="mt-1 w-full text-sm text-foreground bg-input border border-border rounded px-2 py-1 outline-none focus:border-primary">
+                <option value="">Sin proyecto</option>
+                {projects.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}
               </select>
             </label>
             <label className="text-xs text-muted-foreground col-span-2">
