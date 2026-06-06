@@ -442,7 +442,7 @@ func Run(ctx context.Context, opts *Options) error {
 				}
 				visible := strings.TrimSpace(req.Session)
 				content, _ := opts.Client.CapturePaneLines(visible, 160)
-				prompt := fmt.Sprintf(`Actúas como Hermes Copilot para Melmacia Dev.
+				prompt := fmt.Sprintf(`Actúas como Copilot para Melmacia Dev.
 
 El usuario ha pulsado: TOMA EL CONTROL.
 Sesión visible asociada: %s
@@ -458,7 +458,7 @@ Toma control de forma conservadora: primero declara qué has entendido, qué har
 Si puedes avanzar con una acción segura local/dev/test, di exactamente cuál será el siguiente paso.
 No hagas push, PR, deploy, infra, secretos ni acciones destructivas sin aprobación explícita.
 
-Regla crítica de control: NO debes modificar archivos ni ejecutar comandos por tu cuenta. Si quieres actuar, escribe exactamente qué debe inyectar GUPPI en la sesión visible. Usa este formato:
+Regla crítica de control: NO debes modificar archivos ni ejecutar comandos por tu cuenta. Si quieres actuar, escribe exactamente qué debe inyectar GUPPI en la sesión visible. En modo automatic, GUPPI inyectará y enviará automáticamente el bloque si lo incluyes. Usa este formato:
 
 GUPPI_INJECT_BEGIN
 texto exacto que GUPPI pegará en la sesión tmux visible
@@ -487,7 +487,7 @@ Si la acción requiere aprobación, no incluyas GUPPI_INJECT todavía; pide la a
 					return
 				}
 				content, _ := opts.Client.CapturePaneLines(strings.TrimSpace(req.Session), 80)
-				prompt := fmt.Sprintf(`Actúas como Hermes Copilot para Melmacia Dev.
+				prompt := fmt.Sprintf(`Actúas como Copilot para Melmacia Dev.
 
 Sesión visible asociada: %s
 Modo solicitado: %s
@@ -507,7 +507,7 @@ Mensaje del usuario:
 
 Responde en español, como chat de control. Sé operativo y conserva los límites de seguridad.
 
-Regla crítica de control: NO debes modificar archivos ni ejecutar comandos por tu cuenta. Si quieres actuar, escribe exactamente qué debe inyectar GUPPI en la sesión visible usando:
+Regla crítica de control: NO debes modificar archivos ni ejecutar comandos por tu cuenta. Si quieres actuar, escribe exactamente qué debe inyectar GUPPI en la sesión visible. En modo automatic, GUPPI inyectará y enviará automáticamente el bloque si lo incluyes. Usa:
 
 GUPPI_INJECT_BEGIN
 texto exacto que GUPPI pegará en la sesión tmux visible
