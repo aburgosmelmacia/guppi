@@ -103,7 +103,8 @@ function isCredibleCompletion(text: string, objective = ''): boolean {
   if (!hasBasicEvidence) return false
   const webLike = /\b(web|frontend|ui|ux|diseñ|diseñ|panel|dashboard|css|html|responsive|visual|página|pagina)\b/i.test(`${objective}\n${normalizedText}`)
   if (!webLike) return true
-  const hasVisualEvidence = /\b(visual|navegador|browser|usuario|playwright|screenshot|captura|responsive|viewport|tema\s+(claro|oscuro)|dark\s*mode|light\s*mode|e2e)\b/i.test(normalizedText)
+  if (/\b(no\s+(se\s+)?pudo|no\s+fue\s+posible|sin\s+navegador|no\s+se\s+arranc[oó]|no\s+se\s+pudo\s+arrancar|validaci[oó]n\s+de\s+regresi[oó]n\s+a\s+nivel\s+c[oó]digo|plan\s+alternativo)\b/i.test(normalizedText)) return false
+  const hasVisualEvidence = /\b(abr[ií]|abierto|acced[ií]|accedido|navegador|browser|como\s+usuario|playwright|screenshot|captura|viewport|responsive|tema\s+(claro|oscuro)|dark\s*mode|light\s*mode|e2e)\b/i.test(normalizedText)
   const hasTestEvidence = /\b(test|tests|unitari[oa]s?|e2e|playwright|cypress|vitest|jest|pytest|npm\s+(run\s+)?test|build)\b/i.test(normalizedText)
   return hasVisualEvidence && hasTestEvidence
 }
@@ -301,7 +302,13 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
       lastAction: data.ok === false ? (data.error || 'Copilot falló') : done ? 'Cometido terminado.' : (fromFollowUp ? 'Seguimiento revisado.' : 'Respuesta recibida.'),
       activeObjective: done ? '' : latest.activeObjective,
     })
-    if (done) return
+    if (done) {
+      if (followUpTimerRef.current) {
+        window.clearTimeout(followUpTimerRef.current)
+        followUpTimerRef.current = null
+      }
+      return
+    }
     const inject = extractInjectBlock(text)
     if (latest.mode === 'automatic' && data.ok !== false && inject) {
       if (canAutoInject(inject)) {
