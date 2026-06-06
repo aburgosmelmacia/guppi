@@ -187,7 +187,7 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
         body: JSON.stringify({
           session: currentSessionName,
           mode: state.mode,
-          message: `Seguimiento automático del cometido activo: ${objective}\n\nRevisa la salida visible. Si el cometido ya terminó, responde exactamente COMETIDO_TERMINADO y resume. Si requiere atención del usuario, pregunta claramente. Si debe continuar, devuelve un único bloque GUPPI_INJECT con la siguiente instrucción corta para la sesión visible.`,
+          message: `Seguimiento automático del cometido activo: ${objective}\n\nRevisa la salida visible. Si el cometido ya terminó de verdad, empieza la respuesta con una línea que contenga solo COMETIDO_TERMINADO y después resume. Si NO terminó, no escribas COMETIDO_TERMINADO en ninguna parte. Si requiere atención del usuario, pregunta claramente. Si debe continuar, devuelve un único bloque GUPPI_INJECT con la siguiente instrucción corta para la sesión visible.`,
           transcript: transcript(state.messages),
         }),
       })
@@ -225,7 +225,10 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
     setPhase('parsing')
     const text = data.message || data.error || 'Sin respuesta'
     appendMessage({ role: 'assistant', text, at: new Date().toISOString() })
-    const done = /COMETIDO_TERMINADO|cometido\s+terminado|tarea\s+terminada|ya\s+est[aá]\s+(hecho|terminado|completado)/i.test(text)
+    const normalizedText = text.trim()
+    const firstLine = normalizedText.split(/\r?\n/, 1)[0]?.trim() || ''
+    const done = /^COMETIDO_TERMINADO\b/i.test(firstLine)
+      && !/\b(no|sigue|contin[uú]a|continuar|no\s+ha\s+terminado|apenas\s+est[aá]|no\s+est[aá]\s+(hecho|terminado|completado))\b/i.test(normalizedText)
     updateSessionState({
       runnerStatus: data.ok === false ? 'failed' : done ? 'completed' : 'running',
       lastAction: data.ok === false ? (data.error || 'Copilot falló') : done ? 'Cometido terminado.' : (fromFollowUp ? 'Seguimiento revisado.' : 'Respuesta recibida.'),
