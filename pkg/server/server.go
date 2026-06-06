@@ -482,7 +482,7 @@ Implementa <objetivo concreto>. Inspecciona el código, modifica lo necesario, e
 GUPPI_INJECT_END
 
 Si la acción requiere aprobación o no está clara, no incluyas GUPPI_INJECT; pide una aclaración concreta.
-Cuando GUPPI te pregunte en seguimiento automático, responde COMETIDO_TERMINADO solo si la salida visible demuestra que el cometido terminó; si no, devuelve la siguiente instrucción corta o pide atención.`, visible, req.Mode, content)
+Cuando GUPPI te pregunte en seguimiento automático, aplica una reflexión crítica antes de cerrar: objetivo cumplido, checks/pruebas visibles, commits si proceden, sin errores obvios y sin acciones pendientes. Responde COMETIDO_TERMINADO solo si la salida visible demuestra que el cometido terminó y no queda nada por hacer. Nunca combines COMETIDO_TERMINADO con GUPPI_INJECT; si queda cualquier acción, devuelve la siguiente instrucción corta o pide atención.`, visible, req.Mode, content)
 				answer, err := runHermesCopilot(r.Context(), prompt)
 				w.Header().Set("Content-Type", "application/json")
 				if err != nil {
@@ -535,7 +535,7 @@ Implementa <objetivo concreto>. Inspecciona el código, modifica lo necesario, e
 GUPPI_INJECT_END
 
 Si la acción requiere aprobación o no está clara, no incluyas GUPPI_INJECT; pide una aclaración concreta.
-Cuando este mensaje sea un seguimiento automático, responde COMETIDO_TERMINADO solo si la salida visible demuestra que el cometido terminó; si no, devuelve la siguiente instrucción corta o pide atención.`, req.Session, req.Mode, req.Transcript, content, req.Message)
+Cuando este mensaje sea un seguimiento automático, aplica una reflexión crítica antes de cerrar: objetivo cumplido, checks/pruebas visibles, commits si proceden, sin errores obvios y sin acciones pendientes. Responde COMETIDO_TERMINADO solo si la salida visible demuestra que el cometido terminó y no queda nada por hacer. Nunca combines COMETIDO_TERMINADO con GUPPI_INJECT; si queda cualquier acción, devuelve la siguiente instrucción corta o pide atención.`, req.Session, req.Mode, req.Transcript, content, req.Message)
 				answer, err := runHermesCopilot(r.Context(), prompt)
 				w.Header().Set("Content-Type", "application/json")
 				if err != nil {

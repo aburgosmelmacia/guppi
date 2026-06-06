@@ -92,6 +92,16 @@ function canAutoInject(text: string): boolean {
   return true
 }
 
+function isCredibleCompletion(text: string): boolean {
+  const normalizedText = text.trim()
+  const firstLine = normalizedText.split(/\r?\n/, 1)[0]?.trim() || ''
+  if (!/^COMETIDO_TERMINADO\b/i.test(firstLine)) return false
+  if (extractInjectBlock(normalizedText)) return false
+  if (/\b(no|sigue|contin[uú]a|continuar|no\s+ha\s+terminado|apenas\s+est[aá]|no\s+est[aá]\s+(hecho|terminado|completado)|nunca\s+recibi[oó]|se\s+qued[oó]\s+esperando|dime\s+qu[eé]|no\s+hay\s+nada\s+que\s+continuar)\b/i.test(normalizedText)) return false
+  if (/\b(queda|falta|pendiente|debe\s+|deber[ií]a|haz\s+commit|commitea|inyecto|voy\s+a\s+inyectar|pr[oó]ximo\s+paso)\b/i.test(normalizedText)) return false
+  return /\b(checks?|verificaci[oó]n|build|tests?|working tree limpio|git status|commit|sin cambios pendientes|resumen)\b/i.test(normalizedText)
+}
+
 export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose }: HermesCopilotPanelProps) {
   const [allState, setAllState] = useState<Record<string, CopilotSessionState>>(() => loadState())
   const [message, setMessage] = useState('')
@@ -233,7 +243,7 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
         body: JSON.stringify({
           session,
           mode: latest.mode,
-          message: `Seguimiento automático del cometido activo: ${objective}\n\nRevisa la salida visible. Si el cometido ya terminó de verdad, empieza la respuesta con una línea que contenga solo COMETIDO_TERMINADO y después resume. Si NO terminó, no escribas COMETIDO_TERMINADO en ninguna parte. Si requiere atención del usuario, pregunta claramente. Si debe continuar, devuelve un único bloque GUPPI_INJECT con la siguiente instrucción corta para la sesión visible.`,
+          message: `Seguimiento automático del cometido activo: ${objective}\n\nHaz primero una reflexión crítica interna sobre si el resultado está bien hecho: objetivo cumplido, evidencias visibles, checks/pruebas, commits si proceden, y ausencia de acciones pendientes.\n\nSi el cometido ya terminó de verdad, empieza la respuesta con una línea que contenga solo COMETIDO_TERMINADO y después resume evidencias concretas. No incluyas GUPPI_INJECT si marcas terminado.\n\nSi falta cualquier acción (por ejemplo commitear, corregir, verificar, revisar algo, limpiar working tree), NO escribas COMETIDO_TERMINADO en ninguna parte. Si requiere atención del usuario, pregunta claramente. Si debe continuar, devuelve un único bloque GUPPI_INJECT con la siguiente instrucción corta para la sesión visible.`,
           transcript: transcript(latest.messages),
         }),
       })
@@ -272,10 +282,7 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
     appendTrace('Respuesta', `${data.session_id ? `session_id ${data.session_id} · ` : ''}${data.duration_ms ? `${(data.duration_ms / 1000).toFixed(1)}s · ` : ''}${data.output_len ? `${data.output_len} chars` : 'recibida'}`)
     const text = data.message || data.error || 'Sin respuesta'
     appendMessage({ role: 'assistant', text, at: new Date().toISOString() })
-    const normalizedText = text.trim()
-    const firstLine = normalizedText.split(/\r?\n/, 1)[0]?.trim() || ''
-    const done = /^COMETIDO_TERMINADO\b/i.test(firstLine)
-      && !/\b(no|sigue|contin[uú]a|continuar|no\s+ha\s+terminado|apenas\s+est[aá]|no\s+est[aá]\s+(hecho|terminado|completado)|nunca\s+recibi[oó]|se\s+qued[oó]\s+esperando|dime\s+qu[eé]|no\s+hay\s+nada\s+que\s+continuar)\b/i.test(normalizedText)
+    const done = isCredibleCompletion(text)
     const latest = latestStateRef.current
     updateSessionState({
       runnerStatus: data.ok === false ? 'failed' : done ? 'completed' : 'running',
