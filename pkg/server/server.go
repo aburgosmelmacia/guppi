@@ -465,7 +465,8 @@ GUPPI_INJECT_BEGIN
 Implementa <objetivo concreto>. Inspecciona el código, modifica lo necesario, ejecuta checks y resume cambios. No hagas push ni deploy.
 GUPPI_INJECT_END
 
-Si la acción requiere aprobación o no está clara, no incluyas GUPPI_INJECT; pide una aclaración concreta.`, visible, req.Mode, content)
+Si la acción requiere aprobación o no está clara, no incluyas GUPPI_INJECT; pide una aclaración concreta.
+Cuando GUPPI te pregunte en seguimiento automático, responde COMETIDO_TERMINADO solo si la salida visible demuestra que el cometido terminó; si no, devuelve la siguiente instrucción corta o pide atención.`, visible, req.Mode, content)
 				answer, err := runHermesCopilot(r.Context(), prompt)
 				w.Header().Set("Content-Type", "application/json")
 				if err != nil {
@@ -517,7 +518,8 @@ GUPPI_INJECT_BEGIN
 Implementa <objetivo concreto>. Inspecciona el código, modifica lo necesario, ejecuta checks y resume cambios. No hagas push ni deploy.
 GUPPI_INJECT_END
 
-Si la acción requiere aprobación o no está clara, no incluyas GUPPI_INJECT; pide una aclaración concreta.`, req.Session, req.Mode, req.Transcript, content, req.Message)
+Si la acción requiere aprobación o no está clara, no incluyas GUPPI_INJECT; pide una aclaración concreta.
+Cuando este mensaje sea un seguimiento automático, responde COMETIDO_TERMINADO solo si la salida visible demuestra que el cometido terminó; si no, devuelve la siguiente instrucción corta o pide atención.`, req.Session, req.Mode, req.Transcript, content, req.Message)
 				answer, err := runHermesCopilot(r.Context(), prompt)
 				w.Header().Set("Content-Type", "application/json")
 				if err != nil {
