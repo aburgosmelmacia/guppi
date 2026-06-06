@@ -38,25 +38,25 @@ const globalSummaryCache = new Map<string, string>()
 const globalLoadingSessions = new Set<string>()
 const globalPreloadedSessions = new Set<string>()
 const FOCUS_TIME_KEY = 'guppi:focus-time-seconds'
-const FOCUS_SUMMARY_WIDTH_KEY = 'guppi:focus-summary-width-pct'
-const FOCUS_SUMMARY_COLLAPSED_KEY = 'guppi:focus-summary-collapsed'
-const MIN_SUMMARY_WIDTH_PCT = 15
-const MAX_SUMMARY_WIDTH_PCT = 65
+const FOCUS_SUMMARY_WIDTH_KEY = 'fullscreen-summary-width'
+const FOCUS_SUMMARY_COLLAPSED_KEY = 'fullscreen-summary-hidden'
+const MIN_SUMMARY_WIDTH = 180
+const MAX_SUMMARY_WIDTH = 600
 
-function clampSummaryWidthPct(value: number): number {
-  return Math.max(MIN_SUMMARY_WIDTH_PCT, Math.min(MAX_SUMMARY_WIDTH_PCT, value))
+function clampSummaryWidth(value: number): number {
+  return Math.max(MIN_SUMMARY_WIDTH, Math.min(MAX_SUMMARY_WIDTH, value))
 }
 
-function loadSummaryWidthPct(): number {
+function loadSummaryWidth(): number {
   try {
     const raw = localStorage.getItem(FOCUS_SUMMARY_WIDTH_KEY)
     const parsed = raw ? Number(raw) : NaN
-    return Number.isFinite(parsed) ? clampSummaryWidthPct(parsed) : 40
-  } catch { return 40 }
+    return Number.isFinite(parsed) ? clampSummaryWidth(parsed) : 360
+  } catch { return 360 }
 }
 
-function saveSummaryWidthPct(value: number) {
-  try { localStorage.setItem(FOCUS_SUMMARY_WIDTH_KEY, String(clampSummaryWidthPct(value))) } catch {}
+function saveSummaryWidth(value: number) {
+  try { localStorage.setItem(FOCUS_SUMMARY_WIDTH_KEY, String(clampSummaryWidth(value))) } catch {}
 }
 
 function loadSummaryCollapsed(): boolean {
@@ -148,7 +148,7 @@ export function FullscreenView({
   const [summary, setSummary] = useState<string>('')
   const [summaryLoading, setSummaryLoading] = useState(false)
   const [summaryError, setSummaryError] = useState<string | null>(null)
-  const [summaryWidthPct, setSummaryWidthPct] = useState(loadSummaryWidthPct)
+  const [summaryWidth, setSummaryWidth] = useState(loadSummaryWidth)
   const [summaryCollapsed, setSummaryCollapsed] = useState(loadSummaryCollapsed)
   const [resizingSummary, setResizingSummary] = useState(false)
   const [killing, setKilling] = useState(false)
@@ -192,8 +192,7 @@ export function FullscreenView({
     const onMove = (e: PointerEvent) => {
       const rect = contentRef.current?.getBoundingClientRect()
       if (!rect || rect.width <= 0) return
-      const pct = clampSummaryWidthPct(((e.clientX - rect.left) / rect.width) * 100)
-      setSummaryWidthPct(pct)
+      setSummaryWidth(clampSummaryWidth(e.clientX - rect.left))
     }
     const onUp = () => setResizingSummary(false)
     window.addEventListener('pointermove', onMove)
@@ -205,9 +204,9 @@ export function FullscreenView({
   }, [resizingSummary])
 
   useEffect(() => {
-    saveSummaryWidthPct(summaryWidthPct)
+    saveSummaryWidth(summaryWidth)
     requestAnimationFrame(() => window.dispatchEvent(new Event('resize')))
-  }, [summaryWidthPct])
+  }, [summaryWidth])
 
   useEffect(() => {
     if (!resizingSummary) return
@@ -681,9 +680,9 @@ export function FullscreenView({
       <div ref={contentRef} className="flex-1 flex items-stretch" style={{ minHeight: 0, overflow: 'hidden', position: 'relative' }}>
         {/* Left panel: context / recent activity */}
         <div style={{
-          width: summaryCollapsed ? 0 : `${summaryWidthPct}%`,
-          minWidth: summaryCollapsed ? 0 : 180,
-          maxWidth: summaryCollapsed ? 0 : 'min(760px, 70vw)',
+          width: summaryCollapsed ? 0 : summaryWidth,
+          minWidth: summaryCollapsed ? 0 : MIN_SUMMARY_WIDTH,
+          maxWidth: summaryCollapsed ? 0 : MAX_SUMMARY_WIDTH,
           display: 'flex', flexDirection: 'column',
           borderRight: summaryCollapsed ? 0 : '1px solid var(--border)',
           background: 'var(--card)',
