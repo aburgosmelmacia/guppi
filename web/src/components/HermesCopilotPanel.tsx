@@ -6,6 +6,7 @@ import { type Session } from '../hooks/useSessions'
 type CopilotMode = 'manual' | 'assisted' | 'automatic'
 type RunnerStatus = 'idle' | 'thinking' | 'running' | 'waiting' | 'paused' | 'blocked' | 'completed' | 'failed'
 type ChatRole = 'user' | 'assistant' | 'system'
+type CopilotPhase = 'idle' | 'capturing' | 'calling' | 'parsing' | 'injecting' | 'blocked'
 
 interface CopilotMessage {
   role: ChatRole
@@ -87,6 +88,9 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
   const [allState, setAllState] = useState<Record<string, CopilotSessionState>>(() => loadState())
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
+  const [phase, setPhase] = useState<CopilotPhase>('idle')
+  const [busySince, setBusySince] = useState<number | null>(null)
+  const [elapsedMs, setElapsedMs] = useState(0)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const session = sessions.find(s => s.name === currentSessionName)
   const rawState = currentSessionName ? (allState[currentSessionName] || defaultState()) : defaultState()
@@ -94,6 +98,13 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
   const scrollRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => { saveState(allState) }, [allState])
+  useEffect(() => {
+    if (!busySince) { setElapsedMs(0); return }
+    const tick = () => setElapsedMs(Date.now() - busySince)
+    tick()
+    const id = window.setInterval(tick, 250)
+    return () => window.clearInterval(id)
+  }, [busySince])
   useEffect(() => {
     if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight
   }, [state.messages.length])
@@ -107,6 +118,30 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
   }, [currentSessionName])
 
   if (!open) return null
+
+  const phaseLabel = () => {
+    switch (phase) {
+      case 'capturing': return 'Leyendo contexto de la sesión visible'
+      case 'calling': return 'Consultando Copilot con DeepSeek v4 Flash'
+      case 'parsing': return 'Procesando respuesta y buscando acción inyectable'
+      case 'injecting': return 'Inyectando acción en la tmux visible'
+      case 'blocked': return 'Esperando revisión manual'
+      default: return 'Listo'
+    }
+  }
+
+  const startBusy = (nextPhase: CopilotPhase, lastAction?: string) => {
+    setBusy(true)
+    setPhase(nextPhase)
+    setBusySince(Date.now())
+    if (lastAction) updateSessionState({ runnerStatus: 'thinking', lastAction })
+  }
+
+  const stopBusy = () => {
+    setBusy(false)
+    setPhase('idle')
+    setBusySince(null)
+  }
 
   const updateSessionState = (patch: Partial<CopilotSessionState>) => {
     if (!currentSessionName) return
@@ -126,7 +161,7 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
 
   const injectIntoSession = async (text: string, auto = false) => {
     if (!currentSessionName || !text || (busy && !auto)) return
-    setBusy(true)
+    startBusy('injecting', auto ? 'Auto-inyectando en la sesión visible…' : 'Inyectando en la sesión visible…')
     appendMessage({ role: 'system', text: auto ? 'Auto: inyectando en la sesión visible…' : 'Inyectando en la sesión visible…', at: new Date().toISOString() })
     try {
       const res = await fetch('/api/hermes/inject', {
@@ -141,11 +176,12 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
       appendMessage({ role: 'system', text: e.message || 'Error inyectando texto', at: new Date().toISOString() })
       updateSessionState({ runnerStatus: 'failed', lastAction: e.message || 'Error inyectando texto' })
     } finally {
-      setBusy(false)
+      stopBusy()
     }
   }
 
   const handleAssistantResponse = async (data: any) => {
+    setPhase('parsing')
     const text = data.message || data.error || 'Sin respuesta'
     appendMessage({ role: 'assistant', text, at: new Date().toISOString() })
     updateSessionState({ runnerStatus: data.ok === false ? 'failed' : 'running', lastAction: data.ok === false ? (data.error || 'Copilot falló') : 'Respuesta recibida.' })
@@ -154,6 +190,7 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
       if (canAutoInject(inject)) {
         await injectIntoSession(inject, true)
       } else {
+        setPhase('blocked')
         appendMessage({ role: 'system', text: 'Auto-inyección bloqueada: Copilot intentó inyectar un bloque demasiado largo o con pinta de patch/código. Revísalo manualmente.', at: new Date().toISOString() })
         updateSessionState({ runnerStatus: 'waiting', lastAction: 'Auto-inyección bloqueada para revisión.' })
       }
@@ -162,10 +199,11 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
 
   const takeControl = async () => {
     if (!currentSessionName || busy) return
-    setBusy(true)
+    startBusy('capturing', 'Copilot está leyendo el contexto de la sesión visible…')
     appendMessage({ role: 'user', text: 'Toma el control de esta sesión.', at: new Date().toISOString() })
-    updateSessionState({ runnerStatus: 'thinking', lastAction: 'Copilot está tomando contexto…' })
     try {
+      setPhase('calling')
+      updateSessionState({ runnerStatus: 'thinking', lastAction: 'Consultando Copilot con contexto de la sesión…' })
       const res = await fetch('/api/hermes/control', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ session: currentSessionName, mode: state.mode }),
@@ -175,7 +213,7 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
     } catch (e: any) {
       appendMessage({ role: 'system', text: e.message || 'Error contactando con Copilot', at: new Date().toISOString() })
       updateSessionState({ runnerStatus: 'failed', lastAction: e.message || 'Error contactando con Copilot' })
-    } finally { setBusy(false) }
+    } finally { stopBusy() }
   }
 
   const approveRequest = (assistantText: string) => {
@@ -191,7 +229,7 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
     if (!currentSessionName || !message.trim() || busy) return
     const text = message.trim()
     setMessage('')
-    setBusy(true)
+    startBusy('calling', 'Enviando mensaje a Copilot…')
     const nextMessages = [...state.messages, { role: 'user' as const, text, at: new Date().toISOString() }]
     appendMessage(nextMessages[nextMessages.length - 1])
     updateSessionState({ runnerStatus: 'thinking', lastAction: 'Copilot está respondiendo…' })
@@ -205,7 +243,7 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
     } catch (e: any) {
       appendMessage({ role: 'system', text: e.message || 'Error enviando mensaje', at: new Date().toISOString() })
       updateSessionState({ runnerStatus: 'failed', lastAction: e.message || 'Error enviando mensaje' })
-    } finally { setBusy(false) }
+    } finally { stopBusy() }
   }
 
   const renderMessage = (m: CopilotMessage) => {
@@ -282,11 +320,21 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
         </div>
       )}
 
-      <div className="p-2 border-b border-border shrink-0">
+      <div className="p-2 border-b border-border shrink-0 space-y-2">
         <button disabled={!currentSessionName || busy} onClick={takeControl}
           className="w-full text-sm rounded border border-primary bg-primary/10 px-3 py-2 text-primary hover:bg-primary/15 disabled:text-muted-foreground disabled:border-border disabled:bg-transparent disabled:opacity-50">
-          {busy ? 'Pensando…' : 'Toma el control'}
+          {busy ? phaseLabel() : 'Toma el control'}
         </button>
+        {busy && (
+          <div className="rounded border border-border bg-background/70 px-2 py-1.5 text-[11px] text-foreground">
+            <div className="flex items-center gap-2">
+              <span className="w-2 h-2 rounded-full bg-yellow-500 animate-pulse" />
+              <span className="font-semibold">{phaseLabel()}</span>
+              <span className="ml-auto text-muted-foreground">{Math.floor(elapsedMs / 1000)}s</span>
+            </div>
+            <div className="mt-1 text-muted-foreground truncate">{state.lastAction || 'Preparando siguiente paso…'}</div>
+          </div>
+        )}
       </div>
 
       <div className="flex-1 min-h-0 flex flex-col p-2 gap-2">
