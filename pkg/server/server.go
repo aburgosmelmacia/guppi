@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -80,7 +81,17 @@ func hermesBinaryPath() string {
 	return "hermes"
 }
 
-func runHermesCopilot(ctx context.Context, prompt string) (string, error) {
+type hermesCopilotResult struct {
+	Text       string `json:"message"`
+	SessionID  string `json:"session_id,omitempty"`
+	DurationMS int64  `json:"duration_ms"`
+	OutputLen  int    `json:"output_len"`
+}
+
+var hermesSessionIDRe = regexp.MustCompile(`(?m)^session_id:\s*([^\s]+)\s*$`)
+
+func runHermesCopilot(ctx context.Context, prompt string) (hermesCopilotResult, error) {
+	started := time.Now()
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, hermesBinaryPath(), "-p", "melmacia-dev", "chat", "-Q", "--source", "tool", "-q", prompt)
@@ -91,19 +102,24 @@ func runHermesCopilot(ctx context.Context, prompt string) (string, error) {
 	cmd.Env = env
 	out, err := cmd.CombinedOutput()
 	text := strings.TrimSpace(string(out))
+	sessionID := ""
+	if m := hermesSessionIDRe.FindStringSubmatch(text); len(m) == 2 {
+		sessionID = strings.TrimSpace(m[1])
+	}
+	result := hermesCopilotResult{Text: text, SessionID: sessionID, DurationMS: time.Since(started).Milliseconds(), OutputLen: len(text)}
 	if strings.Contains(text, "Authentication Fails") || strings.Contains(text, "authentication_error") {
-		text = "Hermes no puede autenticarse con DeepSeek. Renueva GUPPI_LLM_API_KEY / DEEPSEEK_API_KEY y reinicia GUPPI.\n\nDetalle: " + text
+		result.Text = "Hermes no puede autenticarse con DeepSeek. Renueva GUPPI_LLM_API_KEY / DEEPSEEK_API_KEY y reinicia GUPPI.\n\nDetalle: " + text
 	}
 	if ctx.Err() != nil {
-		return text, ctx.Err()
+		return result, ctx.Err()
 	}
 	if err != nil {
-		if text == "" {
-			text = err.Error()
+		if result.Text == "" {
+			result.Text = err.Error()
 		}
-		return text, fmt.Errorf("hermes failed: %w", err)
+		return result, fmt.Errorf("hermes failed: %w", err)
 	}
-	return text, nil
+	return result, nil
 }
 
 var sessionSummaryCache = struct {
@@ -470,10 +486,10 @@ Cuando GUPPI te pregunte en seguimiento automático, responde COMETIDO_TERMINADO
 				answer, err := runHermesCopilot(r.Context(), prompt)
 				w.Header().Set("Content-Type", "application/json")
 				if err != nil {
-					json.NewEncoder(w).Encode(map[string]interface{}{"ok": false, "message": answer, "error": err.Error()})
+					json.NewEncoder(w).Encode(map[string]interface{}{"ok": false, "message": answer.Text, "error": err.Error(), "session_id": answer.SessionID, "duration_ms": answer.DurationMS, "output_len": answer.OutputLen})
 					return
 				}
-				json.NewEncoder(w).Encode(map[string]interface{}{"ok": true, "message": answer})
+				json.NewEncoder(w).Encode(map[string]interface{}{"ok": true, "message": answer.Text, "session_id": answer.SessionID, "duration_ms": answer.DurationMS, "output_len": answer.OutputLen})
 			})
 
 			// Hermes Copilot chat — sends a follow-up message through the same headless channel.
@@ -523,10 +539,10 @@ Cuando este mensaje sea un seguimiento automático, responde COMETIDO_TERMINADO 
 				answer, err := runHermesCopilot(r.Context(), prompt)
 				w.Header().Set("Content-Type", "application/json")
 				if err != nil {
-					json.NewEncoder(w).Encode(map[string]interface{}{"ok": false, "message": answer, "error": err.Error()})
+					json.NewEncoder(w).Encode(map[string]interface{}{"ok": false, "message": answer.Text, "error": err.Error(), "session_id": answer.SessionID, "duration_ms": answer.DurationMS, "output_len": answer.OutputLen})
 					return
 				}
-				json.NewEncoder(w).Encode(map[string]interface{}{"ok": true, "message": answer})
+				json.NewEncoder(w).Encode(map[string]interface{}{"ok": true, "message": answer.Text, "session_id": answer.SessionID, "duration_ms": answer.DurationMS, "output_len": answer.OutputLen})
 			})
 
 			// Hermes Copilot injection — paste approved text into the visible tmux session.

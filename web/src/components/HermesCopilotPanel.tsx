@@ -14,12 +14,19 @@ interface CopilotMessage {
   at: string
 }
 
+interface CopilotTraceEvent {
+  at: string
+  label: string
+  detail?: string
+}
+
 interface CopilotSessionState {
   mode: CopilotMode
   runnerStatus: RunnerStatus
   messages: CopilotMessage[]
   lastAction: string
   activeObjective: string
+  trace: CopilotTraceEvent[]
   updatedAt: string
 }
 
@@ -44,7 +51,7 @@ function saveState(state: Record<string, CopilotSessionState>) {
 }
 
 function defaultState(): CopilotSessionState {
-  return { mode: 'manual', runnerStatus: 'idle', messages: [], lastAction: '', activeObjective: '', updatedAt: new Date().toISOString() }
+  return { mode: 'manual', runnerStatus: 'idle', messages: [], lastAction: '', activeObjective: '', trace: [], updatedAt: new Date().toISOString() }
 }
 
 function statusLabel(status: RunnerStatus): string {
@@ -95,7 +102,12 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
   const [settingsOpen, setSettingsOpen] = useState(false)
   const session = sessions.find(s => s.name === currentSessionName)
   const rawState = currentSessionName ? (allState[currentSessionName] || defaultState()) : defaultState()
-  const state: CopilotSessionState = { ...defaultState(), ...rawState, messages: Array.isArray(rawState.messages) ? rawState.messages : [] }
+  const state: CopilotSessionState = {
+    ...defaultState(),
+    ...rawState,
+    messages: Array.isArray(rawState.messages) ? rawState.messages : [],
+    trace: Array.isArray(rawState.trace) ? rawState.trace : [],
+  }
   const scrollRef = useRef<HTMLDivElement>(null)
   const followUpTimerRef = useRef<number | null>(null)
 
@@ -126,6 +138,17 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
 
   if (!open) return null
 
+  const phaseLabelFor = (value: CopilotPhase) => {
+    switch (value) {
+      case 'capturing': return 'Contexto'
+      case 'calling': return 'LLM'
+      case 'parsing': return 'Respuesta'
+      case 'injecting': return 'Inyección'
+      case 'blocked': return 'Bloqueado'
+      default: return 'Listo'
+    }
+  }
+
   const phaseLabel = () => {
     switch (phase) {
       case 'capturing': return 'Leyendo contexto de la sesión visible'
@@ -141,7 +164,10 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
     setBusy(true)
     setPhase(nextPhase)
     setBusySince(Date.now())
-    if (lastAction) updateSessionState({ runnerStatus: 'thinking', lastAction })
+    if (lastAction) {
+      appendTrace(phaseLabelFor(nextPhase), lastAction)
+      updateSessionState({ runnerStatus: 'thinking', lastAction })
+    }
   }
 
   const stopBusy = () => {
@@ -156,6 +182,19 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
       ...prev,
       [currentSessionName]: { ...(prev[currentSessionName] || defaultState()), ...patch, updatedAt: new Date().toISOString() },
     }))
+  }
+
+  const formatTime = (iso: string) => {
+    try { return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) } catch { return '' }
+  }
+
+  const appendTrace = (label: string, detail?: string) => {
+    if (!currentSessionName) return
+    setAllState(prev => {
+      const cur = prev[currentSessionName] || defaultState()
+      const trace = [...(cur.trace || []), { at: new Date().toISOString(), label, detail }].slice(-30)
+      return { ...prev, [currentSessionName]: { ...cur, trace, updatedAt: new Date().toISOString() } }
+    })
   }
 
   const appendMessage = (msg: CopilotMessage) => {
@@ -223,6 +262,7 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
 
   const handleAssistantResponse = async (data: any, fromFollowUp = false) => {
     setPhase('parsing')
+    appendTrace('Respuesta', `${data.session_id ? `session_id ${data.session_id} · ` : ''}${data.duration_ms ? `${(data.duration_ms / 1000).toFixed(1)}s · ` : ''}${data.output_len ? `${data.output_len} chars` : 'recibida'}`)
     const text = data.message || data.error || 'Sin respuesta'
     appendMessage({ role: 'assistant', text, at: new Date().toISOString() })
     const normalizedText = text.trim()
@@ -238,9 +278,11 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
     const inject = extractInjectBlock(text)
     if (state.mode === 'automatic' && data.ok !== false && inject) {
       if (canAutoInject(inject)) {
+        appendTrace('Auto', `Bloque inyectable detectado (${inject.length} chars)`)
         await injectIntoSession(inject, true)
       } else {
         setPhase('blocked')
+        appendTrace('Bloqueado', `Auto-inyección rechazada (${inject.length} chars)`)
         appendMessage({ role: 'system', text: 'Auto-inyección bloqueada: Copilot intentó inyectar un bloque demasiado largo o con pinta de patch/código. Revísalo manualmente.', at: new Date().toISOString() })
         updateSessionState({ runnerStatus: 'waiting', lastAction: 'Auto-inyección bloqueada para revisión.' })
       }
@@ -273,7 +315,7 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
   }
 
   const clearChat = () => {
-    updateSessionState({ messages: [], runnerStatus: 'idle', lastAction: 'Chat limpiado.' })
+    updateSessionState({ messages: [], trace: [], runnerStatus: 'idle', lastAction: 'Chat limpiado.' })
     setMessage('')
   }
 
@@ -369,6 +411,18 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
               Limpiar chat
             </button>
           </div>
+          <div className="rounded border border-border bg-card/60 p-2 max-h-32 overflow-auto">
+            <div className="text-[10px] uppercase tracking-wide text-muted-foreground mb-1">Actividad</div>
+            {state.trace.length === 0 ? (
+              <div className="text-[11px] text-muted-foreground">Sin actividad registrada todavía.</div>
+            ) : state.trace.slice(-10).map((ev, i) => (
+              <div key={`${ev.at}-${i}`} className="text-[11px] text-foreground py-0.5">
+                <span className="text-muted-foreground">{formatTime(ev.at)}</span>
+                <span className="mx-1 text-primary">{ev.label}</span>
+                {ev.detail && <span className="text-muted-foreground">{ev.detail}</span>}
+              </div>
+            ))}
+          </div>
         </div>
       )}
 
@@ -402,6 +456,15 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
               <span className="ml-auto text-muted-foreground">{Math.floor(elapsedMs / 1000)}s</span>
             </div>
             <div className="mt-1 text-muted-foreground truncate">{state.lastAction || 'Preparando siguiente paso…'}</div>
+            {state.trace.length > 0 && (
+              <div className="mt-1 border-t border-border pt-1 space-y-0.5">
+                {state.trace.slice(-3).map((ev, i) => (
+                  <div key={`${ev.at}-${i}`} className="truncate text-muted-foreground">
+                    {formatTime(ev.at)} · {ev.label}{ev.detail ? ` · ${ev.detail}` : ''}
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -412,7 +475,10 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
             <div className="text-muted-foreground leading-relaxed">Pulsa “Toma el control” para que Copilot lea la sesión actual. En Auto, las acciones seguras se inyectan y envían directamente en la tmux visible.</div>
           ) : state.messages.map((m, i) => (
             <div key={`${m.at || i}-${i}`} className={`${m.role === 'user' ? 'ml-6' : m.role === 'assistant' ? 'mr-6' : ''}`}>
-              <div className="text-[10px] uppercase tracking-wide text-muted-foreground mb-1">{m.role === 'user' ? 'Tú' : m.role === 'assistant' ? 'Copilot' : 'Sistema'}</div>
+              <div className="text-[10px] uppercase tracking-wide text-muted-foreground mb-1 flex justify-between gap-2">
+                <span>{m.role === 'user' ? 'Tú' : m.role === 'assistant' ? 'Copilot' : 'Sistema'}</span>
+                <span>{formatTime(m.at)}</span>
+              </div>
               {renderMessage(m)}
             </div>
           ))}
