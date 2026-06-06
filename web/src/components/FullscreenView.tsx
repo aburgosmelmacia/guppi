@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { type PointerEvent as ReactPointerEvent, useEffect, useMemo, useRef, useState } from 'react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { WebLinksAddon } from '@xterm/addon-web-links'
@@ -38,6 +38,34 @@ const globalSummaryCache = new Map<string, string>()
 const globalLoadingSessions = new Set<string>()
 const globalPreloadedSessions = new Set<string>()
 const FOCUS_TIME_KEY = 'guppi:focus-time-seconds'
+const FOCUS_SUMMARY_WIDTH_KEY = 'guppi:focus-summary-width-pct'
+const FOCUS_SUMMARY_COLLAPSED_KEY = 'guppi:focus-summary-collapsed'
+const MIN_SUMMARY_WIDTH_PCT = 15
+const MAX_SUMMARY_WIDTH_PCT = 65
+
+function clampSummaryWidthPct(value: number): number {
+  return Math.max(MIN_SUMMARY_WIDTH_PCT, Math.min(MAX_SUMMARY_WIDTH_PCT, value))
+}
+
+function loadSummaryWidthPct(): number {
+  try {
+    const raw = localStorage.getItem(FOCUS_SUMMARY_WIDTH_KEY)
+    const parsed = raw ? Number(raw) : NaN
+    return Number.isFinite(parsed) ? clampSummaryWidthPct(parsed) : 40
+  } catch { return 40 }
+}
+
+function saveSummaryWidthPct(value: number) {
+  try { localStorage.setItem(FOCUS_SUMMARY_WIDTH_KEY, String(clampSummaryWidthPct(value))) } catch {}
+}
+
+function loadSummaryCollapsed(): boolean {
+  try { return localStorage.getItem(FOCUS_SUMMARY_COLLAPSED_KEY) === '1' } catch { return false }
+}
+
+function saveSummaryCollapsed(value: boolean) {
+  try { localStorage.setItem(FOCUS_SUMMARY_COLLAPSED_KEY, value ? '1' : '0') } catch {}
+}
 
 function loadFocusTimes(): Record<string, number> {
   try {
@@ -112,6 +140,7 @@ export function FullscreenView({
   const wsRef = useRef<WebSocket | null>(null)
   const bottomBarRef = useRef<HTMLDivElement>(null)
   const tabButtonRefs = useRef<Map<number, HTMLButtonElement>>(new Map())
+  const contentRef = useRef<HTMLDivElement>(null)
   const [currentIdx, setCurrentIdx] = useState(Math.max(0, Math.min(initialIndex, tabs.length - 1)))
 
   const currentTab = tabs[currentIdx]
@@ -119,6 +148,9 @@ export function FullscreenView({
   const [summary, setSummary] = useState<string>('')
   const [summaryLoading, setSummaryLoading] = useState(false)
   const [summaryError, setSummaryError] = useState<string | null>(null)
+  const [summaryWidthPct, setSummaryWidthPct] = useState(loadSummaryWidthPct)
+  const [summaryCollapsed, setSummaryCollapsed] = useState(loadSummaryCollapsed)
+  const [resizingSummary, setResizingSummary] = useState(false)
   const [killing, setKilling] = useState(false)
   const [renaming, setRenaming] = useState(false)
   const [nowMs, setNowMs] = useState(Date.now())
@@ -138,6 +170,56 @@ export function FullscreenView({
   const filteredSearchTabs = useMemo(() => {
     return tabs.filter(t => matchesSearch(searchQuery, `${t.name} ${t.sessionName} ${t.taskTitle || ''}`))
   }, [tabs, searchQuery])
+
+  const toggleSummaryCollapsed = () => {
+    setSummaryCollapsed(prev => {
+      const next = !prev
+      saveSummaryCollapsed(next)
+      requestAnimationFrame(() => window.dispatchEvent(new Event('resize')))
+      return next
+    })
+  }
+
+  const startSummaryResize = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (summaryCollapsed) return
+    e.preventDefault()
+    ;(e.currentTarget as HTMLDivElement).setPointerCapture?.(e.pointerId)
+    setResizingSummary(true)
+  }
+
+  useEffect(() => {
+    if (!resizingSummary) return
+    const onMove = (e: PointerEvent) => {
+      const rect = contentRef.current?.getBoundingClientRect()
+      if (!rect || rect.width <= 0) return
+      const pct = clampSummaryWidthPct(((e.clientX - rect.left) / rect.width) * 100)
+      setSummaryWidthPct(pct)
+    }
+    const onUp = () => setResizingSummary(false)
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp, { once: true })
+    return () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+    }
+  }, [resizingSummary])
+
+  useEffect(() => {
+    saveSummaryWidthPct(summaryWidthPct)
+    requestAnimationFrame(() => window.dispatchEvent(new Event('resize')))
+  }, [summaryWidthPct])
+
+  useEffect(() => {
+    if (!resizingSummary) return
+    const prevCursor = document.body.style.cursor
+    const prevSelect = document.body.style.userSelect
+    document.body.style.cursor = 'col-resize'
+    document.body.style.userSelect = 'none'
+    return () => {
+      document.body.style.cursor = prevCursor
+      document.body.style.userSelect = prevSelect
+    }
+  }, [resizingSummary])
 
   useEffect(() => {
     onActiveSessionChange?.(sessionName)
@@ -596,14 +678,18 @@ export function FullscreenView({
         </div>
       )}
       {/* Two-panel content */}
-      <div className="flex-1 flex items-stretch" style={{ minHeight: 0, overflow: 'hidden' }}>
+      <div ref={contentRef} className="flex-1 flex items-stretch" style={{ minHeight: 0, overflow: 'hidden', position: 'relative' }}>
         {/* Left panel: context / recent activity */}
         <div style={{
-          width: '40%', minWidth: 200, maxWidth: 500,
+          width: summaryCollapsed ? 0 : `${summaryWidthPct}%`,
+          minWidth: summaryCollapsed ? 0 : 180,
+          maxWidth: summaryCollapsed ? 0 : 'min(760px, 70vw)',
           display: 'flex', flexDirection: 'column',
-          borderRight: '1px solid var(--border)',
+          borderRight: summaryCollapsed ? 0 : '1px solid var(--border)',
           background: 'var(--card)',
           overflow: 'hidden',
+          flexShrink: 0,
+          transition: resizingSummary ? 'none' : 'width 120ms ease, min-width 120ms ease, max-width 120ms ease',
         }}>
           {/* Header */}
           <div style={{
@@ -611,6 +697,15 @@ export function FullscreenView({
             color: 'var(--muted-foreground)', borderBottom: '1px solid var(--border)',
             display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0,
           }}>
+            <button onClick={toggleSummaryCollapsed}
+              title="Ocultar resumen"
+              style={{
+                background: 'transparent', border: '1px solid var(--border)',
+                borderRadius: 3, cursor: 'pointer', padding: '2px 6px',
+                color: 'var(--foreground)', fontSize: 10,
+              }}>
+              ◀
+            </button>
             <span>{currentTab?.name || sessionName}</span>
             {sessionName && (
               <span title="Tiempo acumulado en Focus para esta sesión" style={{
@@ -694,6 +789,40 @@ export function FullscreenView({
             )}
           </div>
         </div>
+
+        {!summaryCollapsed && (
+          <div
+            onPointerDown={startSummaryResize}
+            title="Arrastra para redimensionar el resumen"
+            style={{
+              width: 7,
+              flexShrink: 0,
+              cursor: 'col-resize',
+              background: resizingSummary ? 'var(--primary)' : 'transparent',
+              borderRight: '1px solid var(--border)',
+              position: 'relative',
+            }}>
+            <div style={{
+              position: 'absolute', left: 2, top: '50%', transform: 'translateY(-50%)',
+              width: 3, height: 42, borderRadius: 999,
+              background: resizingSummary ? 'var(--primary-foreground)' : 'var(--border)',
+            }} />
+          </div>
+        )}
+
+        {summaryCollapsed && (
+          <button onClick={toggleSummaryCollapsed}
+            title="Mostrar resumen"
+            style={{
+              position: 'absolute', left: 8, top: 10, zIndex: 20,
+              background: 'var(--card)', border: '1px solid var(--border)',
+              borderRadius: 999, cursor: 'pointer', padding: '4px 8px',
+              color: 'var(--foreground)', fontSize: 11,
+              boxShadow: '0 8px 24px rgba(0,0,0,0.18)',
+            }}>
+            Resumen ▶
+          </button>
+        )}
 
         {/* Right panel: terminal */}
         <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
