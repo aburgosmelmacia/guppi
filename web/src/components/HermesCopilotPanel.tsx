@@ -182,6 +182,11 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
     setMessage(`Autorizo esta acción. Continúa, pero cualquier comando, edición o cambio debe devolverse entre GUPPI_INJECT_BEGIN y GUPPI_INJECT_END para que GUPPI lo inyecte en mi sesión visible.\n\nSolicitud autorizada:\n${assistantText}`)
   }
 
+  const clearChat = () => {
+    updateSessionState({ messages: [], runnerStatus: 'idle', lastAction: 'Chat limpiado.' })
+    setMessage('')
+  }
+
   const sendMessage = async () => {
     if (!currentSessionName || !message.trim() || busy) return
     const text = message.trim()
@@ -263,7 +268,17 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
               </button>
             ))}
           </div>
-          <div className="text-[11px] text-muted-foreground">{modeDescription(state.mode)} {state.lastAction}</div>
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-[11px] text-muted-foreground flex-1">{modeDescription(state.mode)} {state.lastAction}</div>
+            <button
+              disabled={busy || state.messages.length === 0}
+              onClick={clearChat}
+              className="text-[11px] rounded border border-border px-2 py-1 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40"
+              title="Limpiar chat de Copilot"
+            >
+              Limpiar chat
+            </button>
+          </div>
         </div>
       )}
 
