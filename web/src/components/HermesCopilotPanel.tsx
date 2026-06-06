@@ -59,7 +59,7 @@ function statusLabel(status: RunnerStatus): string {
     case 'idle': return 'Idle'
     case 'thinking': return 'Pensando'
     case 'running': return 'Activo'
-    case 'waiting': return 'Esperando aprobación'
+    case 'waiting': return 'Necesita atención'
     case 'paused': return 'Pausado'
     case 'blocked': return 'Bloqueado'
     case 'completed': return 'Completado'
@@ -128,8 +128,10 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
   const followUpTimerRef = useRef<number | null>(null)
   const latestStateRef = useRef<CopilotSessionState>(state)
   const latestSessionNameRef = useRef(currentSessionName)
+  const busyRef = useRef(busy)
   latestStateRef.current = state
   latestSessionNameRef.current = currentSessionName
+  busyRef.current = busy
 
   useEffect(() => { saveState(allState) }, [allState])
   useEffect(() => {
@@ -181,6 +183,7 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
   }
 
   const startBusy = (nextPhase: CopilotPhase, lastAction?: string) => {
+    busyRef.current = true
     setBusy(true)
     setPhase(nextPhase)
     setBusySince(Date.now())
@@ -191,6 +194,7 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
   }
 
   const stopBusy = () => {
+    busyRef.current = false
     setBusy(false)
     setPhase('idle')
     setBusySince(null)
@@ -198,6 +202,8 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
 
   const updateSessionState = (patch: Partial<CopilotSessionState>) => {
     if (!currentSessionName) return
+    const base = latestStateRef.current || defaultState()
+    latestStateRef.current = { ...base, ...patch, updatedAt: new Date().toISOString() }
     setAllState(prev => ({
       ...prev,
       [currentSessionName]: { ...(prev[currentSessionName] || defaultState()), ...patch, updatedAt: new Date().toISOString() },
@@ -238,7 +244,7 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
   async function requestFollowUp() {
     const latest = latestStateRef.current
     const session = latestSessionNameRef.current
-    if (!session || busy || latest.mode !== 'automatic' || !latest.activeObjective) return
+    if (!session || busyRef.current || latest.mode !== 'automatic' || !latest.activeObjective) return
     const objective = latest.activeObjective
     startBusy('capturing', 'Copilot está revisando si debe continuar…')
     try {
