@@ -79,7 +79,8 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
   const session = sessions.find(s => s.name === currentSessionName)
-  const state = currentSessionName ? (allState[currentSessionName] || defaultState()) : defaultState()
+  const rawState = currentSessionName ? (allState[currentSessionName] || defaultState()) : defaultState()
+  const state: HermesSessionState = { ...defaultState(), ...rawState, messages: Array.isArray(rawState.messages) ? rawState.messages : [] }
 
   useEffect(() => { saveState(allState) }, [allState])
 
@@ -234,7 +235,7 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
           {state.messages.length === 0 ? (
             <div className="text-muted-foreground leading-relaxed">Pulsa “Toma el control” para que Hermes lea la sesión actual y empiece a dirigir el siguiente paso.</div>
           ) : state.messages.map((m, i) => (
-            <div key={`${m.at}-${i}`} className={`${m.role === 'user' ? 'ml-6' : m.role === 'assistant' ? 'mr-6' : ''}`}>
+            <div key={`${m.at || i}-${i}`} className={`${m.role === 'user' ? 'ml-6' : m.role === 'assistant' ? 'mr-6' : ''}`}>
               <div className="text-[10px] uppercase tracking-wide text-muted-foreground mb-1">{m.role === 'user' ? 'Tú' : m.role === 'assistant' ? 'Hermes' : 'Sistema'}</div>
               <div className={`rounded border p-2 whitespace-pre-wrap break-words leading-relaxed ${m.role === 'user' ? 'border-primary/40 bg-primary/10 text-foreground' : m.role === 'assistant' ? 'border-border bg-card text-foreground' : 'border-red-500/40 bg-red-500/10 text-foreground'}`}>{m.text}</div>
             </div>
