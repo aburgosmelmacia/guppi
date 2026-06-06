@@ -190,7 +190,7 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
 
   const renderMessage = (m: CopilotMessage) => {
     const injection = m.role === 'assistant' ? extractInjectBlock(m.text) : null
-    const wantsApproval = m.role === 'assistant' && !injection && /aproba|autoriza|permiso|confirm/i.test(m.text)
+    const wantsApproval = m.role === 'assistant' && !injection && /(necesito|requiere|requiero|pido|pedir)\s+(tu\s+)?(aprobaci[oó]n|autorizaci[oó]n|permiso)|¿?autorizas\??|autor[ií]zame|permiso\s+para|¿?confirmas\s+(que|si)\??/i.test(m.text)
     return (
       <>
         <div className={`rounded border p-2 break-words leading-relaxed text-foreground ${m.role === 'user' ? 'border-primary/40 bg-primary/10' : m.role === 'assistant' ? 'border-border bg-card' : 'border-red-500/40 bg-red-500/10'}`}>
