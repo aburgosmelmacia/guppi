@@ -70,6 +70,35 @@ func sanitizeTmuxNamePart(s string) string {
 	return out
 }
 
+func hermesBinaryPath() string {
+	if p, err := exec.LookPath("hermes"); err == nil {
+		return p
+	}
+	if _, err := os.Stat("/home/alberto/.local/bin/hermes"); err == nil {
+		return "/home/alberto/.local/bin/hermes"
+	}
+	return "hermes"
+}
+
+func runHermesCopilot(ctx context.Context, prompt string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, hermesBinaryPath(), "-p", "melmacia-dev", "chat", "-Q", "--source", "tool", "-q", prompt)
+	cmd.Env = append(os.Environ(), "HERMES_QUIET=1", "NO_COLOR=1")
+	out, err := cmd.CombinedOutput()
+	text := strings.TrimSpace(string(out))
+	if ctx.Err() != nil {
+		return text, ctx.Err()
+	}
+	if err != nil {
+		if text == "" {
+			text = err.Error()
+		}
+		return text, fmt.Errorf("hermes failed: %w", err)
+	}
+	return text, nil
+}
+
 var sessionSummaryCache = struct {
 	sync.Mutex
 	items    map[string]sessionSummaryCacheEntry
@@ -394,8 +423,8 @@ func Run(ctx context.Context, opts *Options) error {
 				r.Use(auth.Middleware(opts.SessionMgr))
 			}
 
-			// Hermes Copilot runner — starts a hidden Hermes tmux session for the visible session.
-			r.Post("/hermes/start", func(w http.ResponseWriter, r *http.Request) {
+			// Hermes Copilot — asks the melmacia-dev profile to take control through a headless backend call.
+			r.Post("/hermes/control", func(w http.ResponseWriter, r *http.Request) {
 				var req struct {
 					Session string `json:"session"`
 					Mode    string `json:"mode,omitempty"`
@@ -405,16 +434,10 @@ func Run(ctx context.Context, opts *Options) error {
 					return
 				}
 				visible := strings.TrimSpace(req.Session)
-				hermesSession := tmux.HiddenHermesSessionPrefix() + sanitizeTmuxNamePart(visible)
-				if opts.Client.SessionExists(hermesSession) {
-					w.Header().Set("Content-Type", "application/json")
-					json.NewEncoder(w).Encode(map[string]interface{}{"session": hermesSession, "already_running": true})
-					return
-				}
-
-				content, _ := opts.Client.CapturePaneLines(visible, 120)
+				content, _ := opts.Client.CapturePaneLines(visible, 160)
 				prompt := fmt.Sprintf(`Actúas como Hermes Copilot para Melmacia Dev.
 
+El usuario ha pulsado: TOMA EL CONTROL.
 Sesión visible asociada: %s
 Modo solicitado: %s
 
@@ -423,53 +446,58 @@ Contexto reciente de la sesión visible:
 %s
 ---
 
-Arranca en modo planning. No ejecutes acciones sensibles. Devuelve primero:
-1. objetivo inferido
-2. plan propuesto
-3. dudas/bloqueos
-4. siguiente acción segura recomendada
-
-Recuerda: tu sesión tmux es oculta y el panel de Melmacia Dev es la superficie de control.`, visible, req.Mode, content)
-
-				cmd := "hermes -p melmacia-dev chat --source tool"
-				if err := opts.Client.NewSessionWithCommand(hermesSession, cmd); err != nil {
-					http.Error(w, err.Error(), http.StatusInternalServerError)
+Responde en español. No eres una terminal y no debes mencionar que estás en tmux.
+Toma control de forma conservadora: primero declara qué has entendido, qué harías ahora y qué aprobación necesitas, si alguna.
+Si puedes avanzar con una acción segura local/dev/test, di exactamente cuál será el siguiente paso.
+No hagas push, PR, deploy, infra, secretos ni acciones destructivas sin aprobación explícita.`, visible, req.Mode, content)
+				answer, err := runHermesCopilot(r.Context(), prompt)
+				w.Header().Set("Content-Type", "application/json")
+				if err != nil {
+					json.NewEncoder(w).Encode(map[string]interface{}{"ok": false, "message": answer, "error": err.Error()})
 					return
 				}
-				go func() {
-					time.Sleep(1200 * time.Millisecond)
-					_ = opts.Client.SendKeys(hermesSession, prompt)
-				}()
-
-				w.Header().Set("Content-Type", "application/json")
-				json.NewEncoder(w).Encode(map[string]interface{}{"session": hermesSession, "already_running": false})
+				json.NewEncoder(w).Encode(map[string]interface{}{"ok": true, "message": answer})
 			})
 
-			// Hermes Copilot chat — sends a user message to the hidden Hermes session.
+			// Hermes Copilot chat — sends a follow-up message through the same headless channel.
 			r.Post("/hermes/message", func(w http.ResponseWriter, r *http.Request) {
 				var req struct {
-					Session string `json:"session"`
-					Message string `json:"message"`
+					Session    string `json:"session"`
+					Mode       string `json:"mode,omitempty"`
+					Message    string `json:"message"`
+					Transcript string `json:"transcript,omitempty"`
 				}
 				if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Session) == "" || strings.TrimSpace(req.Message) == "" {
 					http.Error(w, "session and message are required", http.StatusBadRequest)
 					return
 				}
-				target := strings.TrimSpace(req.Session)
-				if !strings.HasPrefix(target, tmux.HiddenHermesSessionPrefix()) {
-					http.Error(w, "not a Hermes hidden session", http.StatusBadRequest)
-					return
-				}
-				if !opts.Client.SessionExists(target) {
-					http.Error(w, "Hermes session is not running", http.StatusNotFound)
-					return
-				}
-				if err := opts.Client.SendKeys(target, strings.TrimSpace(req.Message)); err != nil {
-					http.Error(w, err.Error(), http.StatusInternalServerError)
-					return
-				}
+				content, _ := opts.Client.CapturePaneLines(strings.TrimSpace(req.Session), 80)
+				prompt := fmt.Sprintf(`Actúas como Hermes Copilot para Melmacia Dev.
+
+Sesión visible asociada: %s
+Modo solicitado: %s
+
+Transcripción reciente del panel GUPPI:
+---
+%s
+---
+
+Contexto reciente de la sesión visible:
+---
+%s
+---
+
+Mensaje del usuario:
+%s
+
+Responde en español, como chat de control. Sé operativo y conserva los límites de seguridad.`, req.Session, req.Mode, req.Transcript, content, req.Message)
+				answer, err := runHermesCopilot(r.Context(), prompt)
 				w.Header().Set("Content-Type", "application/json")
-				json.NewEncoder(w).Encode(map[string]bool{"ok": true})
+				if err != nil {
+					json.NewEncoder(w).Encode(map[string]interface{}{"ok": false, "message": answer, "error": err.Error()})
+					return
+				}
+				json.NewEncoder(w).Encode(map[string]interface{}{"ok": true, "message": answer})
 			})
 
 			// Agent status — check which agents are installed/configured

@@ -2,14 +2,20 @@ import { useEffect, useMemo, useState } from 'react'
 import { type Session } from '../hooks/useSessions'
 
 type HermesMode = 'manual' | 'assisted' | 'automatic'
-type RunnerStatus = 'idle' | 'planning' | 'running' | 'waiting' | 'paused' | 'blocked' | 'completed' | 'failed'
+type RunnerStatus = 'idle' | 'thinking' | 'running' | 'waiting' | 'paused' | 'blocked' | 'completed' | 'failed'
+type ChatRole = 'user' | 'assistant' | 'system'
+
+interface HermesMessage {
+  role: ChatRole
+  text: string
+  at: string
+}
 
 interface HermesSessionState {
   mode: HermesMode
   runnerStatus: RunnerStatus
-  currentPlan: string[]
+  messages: HermesMessage[]
   lastAction: string
-  hermesSession?: string
   updatedAt: string
 }
 
@@ -37,7 +43,7 @@ function defaultState(): HermesSessionState {
   return {
     mode: 'manual',
     runnerStatus: 'idle',
-    currentPlan: [],
+    messages: [],
     lastAction: '',
     updatedAt: new Date().toISOString(),
   }
@@ -46,50 +52,36 @@ function defaultState(): HermesSessionState {
 function statusLabel(status: RunnerStatus): string {
   switch (status) {
     case 'idle': return 'Idle'
-    case 'planning': return 'Planning'
-    case 'running': return 'Running'
-    case 'waiting': return 'Waiting approval'
-    case 'paused': return 'Paused'
-    case 'blocked': return 'Blocked'
-    case 'completed': return 'Completed'
-    case 'failed': return 'Failed'
+    case 'thinking': return 'Pensando'
+    case 'running': return 'En control'
+    case 'waiting': return 'Esperando aprobación'
+    case 'paused': return 'Pausado'
+    case 'blocked': return 'Bloqueado'
+    case 'completed': return 'Completado'
+    case 'failed': return 'Error'
   }
 }
 
 function modeDescription(mode: HermesMode): string {
   switch (mode) {
-    case 'manual': return 'Hermes solo analiza y propone. No ejecuta.'
-    case 'assisted': return 'Hermes puede ejecutar pasos seguros con confirmación.'
-    case 'automatic': return 'Hermes intentará avanzar autónomamente con límites conservadores.'
+    case 'manual': return 'Hermes analiza y propone antes de actuar.'
+    case 'assisted': return 'Hermes puede preparar acciones seguras y pedir confirmación.'
+    case 'automatic': return 'Hermes intentará avanzar con límites conservadores.'
   }
+}
+
+function transcript(messages: HermesMessage[]): string {
+  return messages.slice(-10).map(m => `${m.role}: ${m.text}`).join('\n\n')
 }
 
 export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose }: HermesCopilotPanelProps) {
   const [allState, setAllState] = useState<Record<string, HermesSessionState>>(() => loadState())
-  const [starting, setStarting] = useState(false)
-  const [chatText, setChatText] = useState('')
   const [message, setMessage] = useState('')
-  const [sending, setSending] = useState(false)
+  const [busy, setBusy] = useState(false)
   const session = sessions.find(s => s.name === currentSessionName)
   const state = currentSessionName ? (allState[currentSessionName] || defaultState()) : defaultState()
 
   useEffect(() => { saveState(allState) }, [allState])
-
-  useEffect(() => {
-    if (!open || !state.hermesSession) return
-    let cancelled = false
-    const refresh = async () => {
-      try {
-        const res = await fetch(`/api/session/capture?name=${encodeURIComponent(state.hermesSession || '')}&lines=200`)
-        if (!res.ok) return
-        const data = await res.json()
-        if (!cancelled) setChatText(data.content || '')
-      } catch {}
-    }
-    refresh()
-    const id = window.setInterval(refresh, 2000)
-    return () => { cancelled = true; window.clearInterval(id) }
-  }, [open, state.hermesSession])
 
   const title = useMemo(() => {
     if (!currentSessionName) return 'Sin sesión activa'
@@ -113,58 +105,77 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
     }))
   }
 
-  const startHermesPlanning = async () => {
-    if (!currentSessionName || starting) return
-    setStarting(true)
-    updateSessionState({ runnerStatus: 'planning', lastAction: 'Arrancando Hermes en sesión oculta para generar plan…' })
+  const appendMessage = (msg: HermesMessage) => {
+    if (!currentSessionName) return
+    setAllState(prev => {
+      const cur = prev[currentSessionName] || defaultState()
+      return {
+        ...prev,
+        [currentSessionName]: {
+          ...cur,
+          messages: [...(cur.messages || []), msg],
+          updatedAt: new Date().toISOString(),
+        },
+      }
+    })
+  }
+
+  const takeControl = async () => {
+    if (!currentSessionName || busy) return
+    setBusy(true)
+    const userMsg: HermesMessage = { role: 'user', text: 'Toma el control de esta sesión.', at: new Date().toISOString() }
+    appendMessage(userMsg)
+    updateSessionState({ runnerStatus: 'thinking', lastAction: 'Hermes está tomando contexto…' })
     try {
-      const res = await fetch('/api/hermes/start', {
+      const res = await fetch('/api/hermes/control', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ session: currentSessionName, mode: state.mode }),
       })
       if (!res.ok) throw new Error(await res.text())
       const data = await res.json()
-      updateSessionState({
-        runnerStatus: 'running',
-        hermesSession: data.session,
-        lastAction: data.already_running
-          ? `Hermes ya estaba corriendo en ${data.session}`
-          : `Hermes arrancado en sesión oculta ${data.session}`,
-      })
+      appendMessage({ role: 'assistant', text: data.message || data.error || 'Sin respuesta', at: new Date().toISOString() })
+      updateSessionState({ runnerStatus: data.ok === false ? 'failed' : 'running', lastAction: data.ok === false ? (data.error || 'Hermes falló') : 'Hermes ha tomado control conversacional.' })
     } catch (e: any) {
-      updateSessionState({ runnerStatus: 'failed', lastAction: e.message || 'Error arrancando Hermes' })
+      appendMessage({ role: 'system', text: e.message || 'Error contactando con Hermes', at: new Date().toISOString() })
+      updateSessionState({ runnerStatus: 'failed', lastAction: e.message || 'Error contactando con Hermes' })
     } finally {
-      setStarting(false)
+      setBusy(false)
     }
   }
 
   const sendMessage = async () => {
-    if (!state.hermesSession || !message.trim() || sending) return
+    if (!currentSessionName || !message.trim() || busy) return
     const text = message.trim()
     setMessage('')
-    setSending(true)
-    updateSessionState({ runnerStatus: 'running', lastAction: 'Mensaje enviado a Hermes…' })
+    setBusy(true)
+    const nextMessages = [...(state.messages || []), { role: 'user' as const, text, at: new Date().toISOString() }]
+    appendMessage(nextMessages[nextMessages.length - 1])
+    updateSessionState({ runnerStatus: 'thinking', lastAction: 'Hermes está respondiendo…' })
     try {
       const res = await fetch('/api/hermes/message', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ session: state.hermesSession, message: text }),
+        body: JSON.stringify({ session: currentSessionName, mode: state.mode, message: text, transcript: transcript(nextMessages) }),
       })
       if (!res.ok) throw new Error(await res.text())
+      const data = await res.json()
+      appendMessage({ role: 'assistant', text: data.message || data.error || 'Sin respuesta', at: new Date().toISOString() })
+      updateSessionState({ runnerStatus: data.ok === false ? 'failed' : 'running', lastAction: data.ok === false ? (data.error || 'Hermes falló') : 'Respuesta recibida.' })
     } catch (e: any) {
+      appendMessage({ role: 'system', text: e.message || 'Error enviando mensaje', at: new Date().toISOString() })
       updateSessionState({ runnerStatus: 'failed', lastAction: e.message || 'Error enviando mensaje' })
     } finally {
-      setSending(false)
+      setBusy(false)
     }
   }
 
   return (
-    <aside className="w-[360px] max-w-[42vw] border-l border-border bg-card flex flex-col shrink-0 font-mono text-sm">
+    <aside className="w-[420px] max-w-[46vw] border-l border-border bg-card flex flex-col shrink-0 font-mono text-sm">
       <div className="h-12 px-3 border-b border-border flex items-center gap-2 shrink-0">
         <div className="flex-1 min-w-0">
           <div className="text-foreground font-semibold truncate">Hermes Copilot</div>
-          <div className="text-[10px] text-muted-foreground truncate">Melmacia Dev profile</div>
+          <div className="text-[10px] text-muted-foreground truncate">Melmacia Dev · headless control</div>
         </div>
         <button onClick={onClose} title="Cerrar Hermes" className="px-2 py-1 rounded hover:bg-accent text-muted-foreground hover:text-foreground">×</button>
       </div>
@@ -189,7 +200,7 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
         <div className="grid grid-cols-3 gap-1">
           {(['manual', 'assisted', 'automatic'] as HermesMode[]).map(mode => (
             <button key={mode}
-              disabled={!currentSessionName}
+              disabled={!currentSessionName || busy}
               onClick={() => updateSessionState({ mode })}
               className={`text-[11px] rounded border px-2 py-1 transition-colors disabled:opacity-40 ${state.mode === mode ? 'bg-primary/15 border-primary text-primary' : 'border-border text-muted-foreground hover:bg-accent'}`}>
               {mode === 'manual' ? 'Manual' : mode === 'assisted' ? 'Asistido' : 'Auto'}
@@ -202,36 +213,37 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
       <div className="p-3 border-b border-border">
         <div className="text-[10px] uppercase tracking-wide text-muted-foreground mb-2">Estado</div>
         <div className="flex items-center gap-2">
-          <span className="w-2 h-2 rounded-full bg-muted-foreground" />
+          <span className={`w-2 h-2 rounded-full ${busy ? 'bg-yellow-500' : state.runnerStatus === 'failed' ? 'bg-red-500' : state.runnerStatus === 'running' ? 'bg-green-500' : 'bg-muted-foreground'}`} />
           <span className="text-foreground">{statusLabel(state.runnerStatus)}</span>
         </div>
         <div className="mt-2 text-[11px] text-muted-foreground">
-          {state.lastAction || 'Hermes todavía no se ha iniciado para esta sesión.'}
+          {state.lastAction || 'Hermes todavía no ha tomado control de esta sesión.'}
         </div>
       </div>
 
       <div className="p-3 border-b border-border">
-        <div className="text-[10px] uppercase tracking-wide text-muted-foreground mb-2">Controles</div>
-        <div className="grid grid-cols-2 gap-2">
-          <button disabled={!currentSessionName || starting} onClick={startHermesPlanning}
-            className="text-xs rounded border border-border px-2 py-1 text-foreground hover:bg-accent disabled:text-muted-foreground disabled:opacity-50">
-            {starting ? 'Arrancando…' : 'Pedir plan'}
-          </button>
-          <button disabled className="text-xs rounded border border-border px-2 py-1 text-muted-foreground opacity-50">Tomar relevo</button>
-          <button disabled className="text-xs rounded border border-border px-2 py-1 text-muted-foreground opacity-50">Pausar</button>
-          <button disabled className="text-xs rounded border border-border px-2 py-1 text-muted-foreground opacity-50">Parar</button>
-        </div>
+        <button disabled={!currentSessionName || busy} onClick={takeControl}
+          className="w-full text-sm rounded border border-primary bg-primary/10 px-3 py-2 text-primary hover:bg-primary/15 disabled:text-muted-foreground disabled:border-border disabled:bg-transparent disabled:opacity-50">
+          {busy ? 'Hermes está pensando…' : 'Toma el control'}
+        </button>
       </div>
 
       <div className="flex-1 min-h-0 flex flex-col p-3 gap-2">
         <div className="text-[10px] uppercase tracking-wide text-muted-foreground">Chat Hermes</div>
-        <pre className="flex-1 min-h-0 overflow-auto rounded border border-border bg-background/60 p-3 text-xs text-foreground whitespace-pre-wrap break-words leading-relaxed">
-          {chatText || (state.hermesSession ? 'Esperando salida de Hermes…' : 'Pulsa “Pedir plan” para arrancar Hermes y abrir el chat.')}
-        </pre>
+        <div className="flex-1 min-h-0 overflow-auto rounded border border-border bg-background/60 p-3 space-y-3 text-xs">
+          {state.messages.length === 0 ? (
+            <div className="text-muted-foreground leading-relaxed">Pulsa “Toma el control” para que Hermes lea la sesión actual y empiece a dirigir el siguiente paso.</div>
+          ) : state.messages.map((m, i) => (
+            <div key={`${m.at}-${i}`} className={`${m.role === 'user' ? 'ml-6' : m.role === 'assistant' ? 'mr-6' : ''}`}>
+              <div className="text-[10px] uppercase tracking-wide text-muted-foreground mb-1">{m.role === 'user' ? 'Tú' : m.role === 'assistant' ? 'Hermes' : 'Sistema'}</div>
+              <div className={`rounded border p-2 whitespace-pre-wrap break-words leading-relaxed ${m.role === 'user' ? 'border-primary/40 bg-primary/10 text-foreground' : m.role === 'assistant' ? 'border-border bg-card text-foreground' : 'border-red-500/40 bg-red-500/10 text-foreground'}`}>{m.text}</div>
+            </div>
+          ))}
+        </div>
         <div className="flex gap-2 shrink-0">
           <textarea
             value={message}
-            disabled={!state.hermesSession || sending}
+            disabled={!currentSessionName || busy}
             onChange={e => setMessage(e.target.value)}
             onKeyDown={e => {
               if (e.key === 'Enter' && !e.shiftKey) {
@@ -239,14 +251,14 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
                 sendMessage()
               }
             }}
-            placeholder={state.hermesSession ? 'Escribe a Hermes…' : 'Arranca Hermes primero'}
+            placeholder={currentSessionName ? 'Dile a Hermes qué hacer…' : 'Abre una sesión primero'}
             className="flex-1 h-16 resize-none rounded border border-border bg-background px-2 py-1 text-xs text-foreground outline-none focus:border-primary disabled:opacity-50"
           />
           <button
-            disabled={!state.hermesSession || !message.trim() || sending}
+            disabled={!currentSessionName || !message.trim() || busy}
             onClick={sendMessage}
             className="self-end rounded border border-border px-3 py-2 text-xs text-foreground hover:bg-accent disabled:text-muted-foreground disabled:opacity-50">
-            {sending ? '…' : 'Enviar'}
+            Enviar
           </button>
         </div>
       </div>
