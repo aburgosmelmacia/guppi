@@ -92,14 +92,20 @@ function canAutoInject(text: string): boolean {
   return true
 }
 
-function isCredibleCompletion(text: string): boolean {
+function isCredibleCompletion(text: string, objective = ''): boolean {
   const normalizedText = text.trim()
   const firstLine = normalizedText.split(/\r?\n/, 1)[0]?.trim() || ''
   if (!/^COMETIDO_TERMINADO\b/i.test(firstLine)) return false
   if (extractInjectBlock(normalizedText)) return false
   if (/\b(no|sigue|contin[uú]a|continuar|no\s+ha\s+terminado|apenas\s+est[aá]|no\s+est[aá]\s+(hecho|terminado|completado)|nunca\s+recibi[oó]|se\s+qued[oó]\s+esperando|dime\s+qu[eé]|no\s+hay\s+nada\s+que\s+continuar)\b/i.test(normalizedText)) return false
   if (/\b(queda|falta|pendiente|debe\s+|deber[ií]a|haz\s+commit|commitea|inyecto|voy\s+a\s+inyectar|pr[oó]ximo\s+paso)\b/i.test(normalizedText)) return false
-  return /\b(checks?|verificaci[oó]n|build|tests?|working tree limpio|git status|commit|sin cambios pendientes|resumen)\b/i.test(normalizedText)
+  const hasBasicEvidence = /\b(checks?|verificaci[oó]n|build|tests?|working tree limpio|git status|commit|sin cambios pendientes|resumen)\b/i.test(normalizedText)
+  if (!hasBasicEvidence) return false
+  const webLike = /\b(web|frontend|ui|ux|diseñ|diseñ|panel|dashboard|css|html|responsive|visual|página|pagina)\b/i.test(`${objective}\n${normalizedText}`)
+  if (!webLike) return true
+  const hasVisualEvidence = /\b(visual|navegador|browser|usuario|playwright|screenshot|captura|responsive|viewport|tema\s+(claro|oscuro)|dark\s*mode|light\s*mode|e2e)\b/i.test(normalizedText)
+  const hasTestEvidence = /\b(test|tests|unitari[oa]s?|e2e|playwright|cypress|vitest|jest|pytest|npm\s+(run\s+)?test|build)\b/i.test(normalizedText)
+  return hasVisualEvidence && hasTestEvidence
 }
 
 export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose }: HermesCopilotPanelProps) {
@@ -282,7 +288,7 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
     appendTrace('Respuesta', `${data.session_id ? `session_id ${data.session_id} · ` : ''}${data.duration_ms ? `${(data.duration_ms / 1000).toFixed(1)}s · ` : ''}${data.output_len ? `${data.output_len} chars` : 'recibida'}`)
     const text = data.message || data.error || 'Sin respuesta'
     appendMessage({ role: 'assistant', text, at: new Date().toISOString() })
-    const done = isCredibleCompletion(text)
+    const done = isCredibleCompletion(text, latestStateRef.current.activeObjective)
     const latest = latestStateRef.current
     updateSessionState({
       runnerStatus: data.ok === false ? 'failed' : done ? 'completed' : 'running',
