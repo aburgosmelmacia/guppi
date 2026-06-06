@@ -260,6 +260,17 @@ func (c *Client) SendKeys(target string, text string) error {
 	return err
 }
 
+// PasteText pastes literal text into a tmux target without pressing Enter.
+func (c *Client) PasteText(target string, text string) error {
+	bufferName := fmt.Sprintf("guppi-%d", time.Now().UnixNano())
+	if _, err := c.Exec("set-buffer", "-b", bufferName, text); err != nil {
+		return err
+	}
+	defer c.Exec("delete-buffer", "-b", bufferName)
+	_, err := c.Exec("paste-buffer", "-b", bufferName, "-t", target)
+	return err
+}
+
 // RenameSession renames a tmux session
 func (c *Client) RenameSession(oldName, newName string) error {
 	_, err := c.Exec("rename-session", "-t", oldName, newName)

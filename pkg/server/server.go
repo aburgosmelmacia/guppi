@@ -456,7 +456,15 @@ Contexto reciente de la sesión visible:
 Responde en español. No eres una terminal y no debes mencionar que estás en tmux.
 Toma control de forma conservadora: primero declara qué has entendido, qué harías ahora y qué aprobación necesitas, si alguna.
 Si puedes avanzar con una acción segura local/dev/test, di exactamente cuál será el siguiente paso.
-No hagas push, PR, deploy, infra, secretos ni acciones destructivas sin aprobación explícita.`, visible, req.Mode, content)
+No hagas push, PR, deploy, infra, secretos ni acciones destructivas sin aprobación explícita.
+
+Regla crítica de control: NO debes modificar archivos ni ejecutar comandos por tu cuenta. Si quieres actuar, escribe exactamente qué debe inyectar GUPPI en la sesión visible. Usa este formato:
+
+GUPPI_INJECT_BEGIN
+texto exacto que GUPPI pegará en la sesión tmux visible
+GUPPI_INJECT_END
+
+Si la acción requiere aprobación, no incluyas GUPPI_INJECT todavía; pide la aprobación concreta.`, visible, req.Mode, content)
 				answer, err := runHermesCopilot(r.Context(), prompt)
 				w.Header().Set("Content-Type", "application/json")
 				if err != nil {
@@ -497,7 +505,15 @@ Contexto reciente de la sesión visible:
 Mensaje del usuario:
 %s
 
-Responde en español, como chat de control. Sé operativo y conserva los límites de seguridad.`, req.Session, req.Mode, req.Transcript, content, req.Message)
+Responde en español, como chat de control. Sé operativo y conserva los límites de seguridad.
+
+Regla crítica de control: NO debes modificar archivos ni ejecutar comandos por tu cuenta. Si quieres actuar, escribe exactamente qué debe inyectar GUPPI en la sesión visible usando:
+
+GUPPI_INJECT_BEGIN
+texto exacto que GUPPI pegará en la sesión tmux visible
+GUPPI_INJECT_END
+
+Si la acción requiere aprobación, pide la aprobación concreta y no incluyas GUPPI_INJECT todavía.`, req.Session, req.Mode, req.Transcript, content, req.Message)
 				answer, err := runHermesCopilot(r.Context(), prompt)
 				w.Header().Set("Content-Type", "application/json")
 				if err != nil {
@@ -505,6 +521,32 @@ Responde en español, como chat de control. Sé operativo y conserva los límite
 					return
 				}
 				json.NewEncoder(w).Encode(map[string]interface{}{"ok": true, "message": answer})
+			})
+
+			// Hermes Copilot injection — paste approved text into the visible tmux session.
+			r.Post("/hermes/inject", func(w http.ResponseWriter, r *http.Request) {
+				var req struct {
+					Session string `json:"session"`
+					Text    string `json:"text"`
+					Enter   bool   `json:"enter,omitempty"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Session) == "" || req.Text == "" {
+					http.Error(w, "session and text are required", http.StatusBadRequest)
+					return
+				}
+				if strings.HasPrefix(req.Session, tmux.HiddenHermesSessionPrefix()) {
+					http.Error(w, "cannot inject into hidden Hermes session", http.StatusBadRequest)
+					return
+				}
+				if err := opts.Client.PasteText(strings.TrimSpace(req.Session), req.Text); err != nil {
+					http.Error(w, err.Error(), http.StatusInternalServerError)
+					return
+				}
+				if req.Enter {
+					_, _ = opts.Client.Exec("send-keys", "-t", strings.TrimSpace(req.Session), "Enter")
+				}
+				w.Header().Set("Content-Type", "application/json")
+				json.NewEncoder(w).Encode(map[string]bool{"ok": true})
 			})
 
 			// Agent status — check which agents are installed/configured

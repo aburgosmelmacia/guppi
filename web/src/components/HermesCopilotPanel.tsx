@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import Markdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
 import { type Session } from '../hooks/useSessions'
 
 type HermesMode = 'manual' | 'assisted' | 'automatic'
@@ -74,6 +76,11 @@ function transcript(messages: HermesMessage[]): string {
   return messages.slice(-10).map(m => `${m.role}: ${m.text}`).join('\n\n')
 }
 
+function extractInjectBlock(text: string): string | null {
+  const m = text.match(/GUPPI_INJECT_BEGIN\s*\n([\s\S]*?)\n?GUPPI_INJECT_END/i) || text.match(/```guppi-inject\s*\n([\s\S]*?)```/i)
+  return m ? m[1].trimEnd() : null
+}
+
 export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose }: HermesCopilotPanelProps) {
   const [allState, setAllState] = useState<Record<string, HermesSessionState>>(() => loadState())
   const [message, setMessage] = useState('')
@@ -81,6 +88,13 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
   const session = sessions.find(s => s.name === currentSessionName)
   const rawState = currentSessionName ? (allState[currentSessionName] || defaultState()) : defaultState()
   const state: HermesSessionState = { ...defaultState(), ...rawState, messages: Array.isArray(rawState.messages) ? rawState.messages : [] }
+
+  const scrollRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (scrollRef.current) {
+      scrollRef.current.scrollTop = scrollRef.current.scrollHeight
+    }
+  }, [state.messages.length])
 
   useEffect(() => { saveState(allState) }, [allState])
 
@@ -143,6 +157,31 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
     } finally {
       setBusy(false)
     }
+  }
+
+  const injectIntoSession = async (text: string) => {
+    if (!currentSessionName || !text || busy) return
+    setBusy(true)
+    appendMessage({ role: 'system', text: 'Inyectando en la sesión visible…', at: new Date().toISOString() })
+    try {
+      const res = await fetch('/api/hermes/inject', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ session: currentSessionName, text }),
+      })
+      if (!res.ok) throw new Error(await res.text())
+      appendMessage({ role: 'system', text: 'Texto inyectado en la sesión tmux visible.', at: new Date().toISOString() })
+      updateSessionState({ runnerStatus: 'running', lastAction: 'Acción inyectada en la sesión visible.' })
+    } catch (e: any) {
+      appendMessage({ role: 'system', text: e.message || 'Error inyectando texto', at: new Date().toISOString() })
+      updateSessionState({ runnerStatus: 'failed', lastAction: e.message || 'Error inyectando texto' })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const approveRequest = (assistantText: string) => {
+    setMessage(`Autorizo esta acción. Continúa, pero cualquier comando, edición o cambio debe devolverse entre GUPPI_INJECT_BEGIN y GUPPI_INJECT_END para que GUPPI lo inyecte en mi sesión visible.\n\nSolicitud autorizada:\n${assistantText}`)
   }
 
   const sendMessage = async () => {
@@ -231,13 +270,48 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
 
       <div className="flex-1 min-h-0 flex flex-col p-3 gap-2">
         <div className="text-[10px] uppercase tracking-wide text-muted-foreground">Chat Hermes</div>
-        <div className="flex-1 min-h-0 overflow-auto rounded border border-border bg-background/60 p-3 space-y-3 text-xs">
+        <div ref={scrollRef} className="flex-1 min-h-0 overflow-auto rounded border border-border bg-background/60 p-3 space-y-3 text-xs">
           {state.messages.length === 0 ? (
-            <div className="text-muted-foreground leading-relaxed">Pulsa “Toma el control” para que Hermes lea la sesión actual y empiece a dirigir el siguiente paso.</div>
+            <div className="text-muted-foreground leading-relaxed">Pulsa "Toma el control" para que Hermes lea la sesión actual y empiece a dirigir el siguiente paso.</div>
           ) : state.messages.map((m, i) => (
             <div key={`${m.at || i}-${i}`} className={`${m.role === 'user' ? 'ml-6' : m.role === 'assistant' ? 'mr-6' : ''}`}>
               <div className="text-[10px] uppercase tracking-wide text-muted-foreground mb-1">{m.role === 'user' ? 'Tú' : m.role === 'assistant' ? 'Hermes' : 'Sistema'}</div>
-              <div className={`rounded border p-2 whitespace-pre-wrap break-words leading-relaxed ${m.role === 'user' ? 'border-primary/40 bg-primary/10 text-foreground' : m.role === 'assistant' ? 'border-border bg-card text-foreground' : 'border-red-500/40 bg-red-500/10 text-foreground'}`}>{m.text}</div>
+              <div className={`rounded border p-2 break-words leading-relaxed prose prose-sm max-w-none dark:prose-invert ${m.role === 'user' ? 'border-primary/40 bg-primary/10 text-foreground' : m.role === 'assistant' ? 'border-border bg-card text-foreground' : 'border-red-500/40 bg-red-500/10 text-foreground'}`}>
+                <Markdown
+                  remarkPlugins={[remarkGfm]}
+                  components={{
+                    code({ className, children, ...props }) {
+                      const match = /language-(\w+)/.exec(className || '')
+                      const code = String(children).replace(/\n$/, '')
+                      if (match) {
+                        return (
+                          <pre className="bg-background/80 border border-border rounded p-2 my-1 overflow-x-auto">
+                            <code className={className}>{code}</code>
+                          </pre>
+                        )
+                      }
+                      return <code className="bg-background/80 border border-border rounded px-1" {...props}>{children}</code>
+                    },
+                    a({ href, children }) {
+                      return <a href={href} target="_blank" rel="noopener noreferrer" className="text-primary underline">{children}</a>
+                    }
+                  }}
+                >
+                  {m.text}
+                </Markdown>
+              </div>
+              {m.role === 'assistant' && extractInjectBlock(m.text) && (
+                <button disabled={busy} onClick={() => injectIntoSession(extractInjectBlock(m.text)!)}
+                  className="mt-2 rounded border border-primary bg-primary/10 px-2 py-1 text-[11px] text-primary hover:bg-primary/15 disabled:opacity-50">
+                  Inyectar en sesión
+                </button>
+              )}
+              {m.role === 'assistant' && !extractInjectBlock(m.text) && /aproba|autoriza|permiso|confirm/i.test(m.text) && (
+                <button disabled={busy} onClick={() => approveRequest(m.text)}
+                  className="mt-2 rounded border border-yellow-500/50 bg-yellow-500/10 px-2 py-1 text-[11px] text-yellow-700 hover:bg-yellow-500/15 disabled:opacity-50">
+                  Aprobar y preparar respuesta
+                </button>
+              )}
             </div>
           ))}
         </div>
