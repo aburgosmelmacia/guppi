@@ -370,10 +370,27 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
       )}
 
       <div className="p-2 border-b border-border shrink-0 space-y-2">
-        <button disabled={!currentSessionName || busy} onClick={takeControl}
-          className="w-full text-sm rounded border border-primary bg-primary/10 px-3 py-2 text-primary hover:bg-primary/15 disabled:text-muted-foreground disabled:border-border disabled:bg-transparent disabled:opacity-50">
-          {busy ? phaseLabel() : 'Toma el control'}
-        </button>
+        {state.activeObjective ? (
+          <div className="grid grid-cols-[1fr_auto_auto] gap-2">
+            <div className="rounded border border-green-500/40 bg-green-500/10 px-3 py-2 text-xs text-foreground min-w-0">
+              <div className="font-semibold text-green-700">Copilot en control</div>
+              <div className="truncate text-muted-foreground">{state.activeObjective}</div>
+            </div>
+            <button disabled={busy} onClick={() => requestFollowUp()}
+              className="rounded border border-border px-3 py-2 text-xs text-foreground hover:bg-accent disabled:opacity-50">
+              Revisar
+            </button>
+            <button disabled={busy} onClick={() => updateSessionState({ activeObjective: '', runnerStatus: 'paused', lastAction: 'Control pausado por el usuario.' })}
+              className="rounded border border-border px-3 py-2 text-xs text-foreground hover:bg-accent disabled:opacity-50">
+              Pausar
+            </button>
+          </div>
+        ) : (
+          <button disabled={!currentSessionName || busy} onClick={takeControl}
+            className="w-full text-sm rounded border border-primary bg-primary/10 px-3 py-2 text-primary hover:bg-primary/15 disabled:text-muted-foreground disabled:border-border disabled:bg-transparent disabled:opacity-50">
+            {busy ? phaseLabel() : 'Toma el control'}
+          </button>
+        )}
         {busy && (
           <div className="rounded border border-border bg-background/70 px-2 py-1.5 text-[11px] text-foreground">
             <div className="flex items-center gap-2">
