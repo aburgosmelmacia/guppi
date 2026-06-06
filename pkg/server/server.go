@@ -542,7 +542,15 @@ Si la acción requiere aprobación o no está clara, no incluyas GUPPI_INJECT; p
 					http.Error(w, "cannot inject into hidden Hermes session", http.StatusBadRequest)
 					return
 				}
-				if err := opts.Client.PasteText(strings.TrimSpace(req.Session), req.Text); err != nil {
+				// The visible session is usually a Pi/Codex-style TUI where plain newlines submit
+				// the prompt. Convert multiline injections to Shift+Enter CSI-u sequences so the
+				// entire Copilot instruction lands as one prompt, then optionally send one final
+				// Enter below.
+				text := strings.TrimRight(req.Text, "\r\n")
+				text = strings.ReplaceAll(text, "\r\n", "\n")
+				text = strings.ReplaceAll(text, "\r", "\n")
+				text = strings.ReplaceAll(text, "\n", "\x1b[13;2u")
+				if err := opts.Client.PasteText(strings.TrimSpace(req.Session), text); err != nil {
 					http.Error(w, err.Error(), http.StatusInternalServerError)
 					return
 				}
