@@ -182,7 +182,7 @@ function TaskCard({
       <div className="flex gap-2 mt-3 pt-2 border-t border-border/50">
         <button
           onClick={(e) => { e.stopPropagation(); onSelect() }}
-          className="flex-1 text-[11px] py-1.5 px-3 rounded-md bg-primary/10 text-primary 
+          className="flex-1 text-[11px] md:text-[11px] text-[13px] py-2 md:py-1.5 px-3 rounded-md bg-primary/10 text-primary min-h-[44px] 
                      hover:bg-primary/20 transition-colors font-medium"
         >
           Open Terminal
@@ -191,7 +191,7 @@ function TaskCard({
           <button
             onClick={(e) => { e.stopPropagation(); onStartCopilot() }}
             className={cn(
-              'text-[11px] py-1.5 px-3 rounded-md transition-colors font-medium',
+              'text-[11px] md:text-[11px] text-[13px] py-2 md:py-1.5 px-3 rounded-md transition-colors font-medium min-h-[44px]',
               hasWaiting || hasError
                 ? 'bg-warning/15 text-warning hover:bg-warning/25'
                 : 'bg-accent/10 text-accent hover:bg-accent/20'
@@ -300,7 +300,7 @@ export function TaskBoard({
   }
 
   return (
-    <div className="flex-1 overflow-y-auto p-4 md:p-6">
+    <div className="flex-1 overflow-y-auto p-3 md:p-6">
       {/* Header */}
       <div className="flex items-center justify-between mb-4">
         <div className="flex items-center gap-3">
@@ -339,7 +339,7 @@ export function TaskBoard({
             <div>
               <div className="flex items-center gap-2 mb-3">
                 <span className="w-2 h-2 rounded-full bg-warning animate-[pulse_1.5s_ease-in-out_infinite]" />
-                <h3 className="text-sm font-semibold text-foreground">
+                <h3 className="text-sm font-semibold text-foreground sticky top-0 bg-background/95 backdrop-blur-sm py-2 z-10">
                   Needs Attention ({needsAttention.length})
                 </h3>
               </div>
@@ -366,7 +366,7 @@ export function TaskBoard({
             <div>
               <div className="flex items-center gap-2 mb-3">
                 <span className="w-2 h-2 rounded-full bg-success" />
-                <h3 className="text-sm font-semibold text-foreground">
+                <h3 className="text-sm font-semibold text-foreground sticky top-0 bg-background/95 backdrop-blur-sm py-2 z-10">
                   Active ({activeTasks.length})
                 </h3>
               </div>

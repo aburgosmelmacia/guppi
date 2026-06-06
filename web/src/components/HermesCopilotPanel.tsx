@@ -8,6 +8,19 @@ type RunnerStatus = 'idle' | 'thinking' | 'running' | 'waiting' | 'paused' | 'bl
 type ChatRole = 'user' | 'assistant' | 'system'
 type CopilotPhase = 'idle' | 'capturing' | 'calling' | 'parsing' | 'injecting' | 'blocked'
 
+interface PlanStep {
+  index: number
+  text: string
+}
+
+interface DetectedPlan {
+  steps: PlanStep[]
+  risks: string | null
+  messageIndex: number
+}
+
+type PlanAction = 'pending' | 'approved' | 'modified' | 'rejected'
+
 interface CopilotMessage {
   role: ChatRole
   text: string
@@ -109,6 +122,44 @@ function isCredibleCompletion(text: string, objective = ''): boolean {
   return hasVisualEvidence && hasTestEvidence
 }
 
+function parsePlan(text: string): DetectedPlan | null {
+  // Look for plan indicator: 📋 emoji or "Plan:" keyword
+  const hasPlanEmoji = /📋/.test(text)
+  const hasPlanKeyword = /(?:^|\n)\s*(?:\*\*)?Plan(?:\*\*)?:/i.test(text)
+
+  if (!hasPlanEmoji && !hasPlanKeyword) return null
+
+  // Extract steps — look for numbered items (1. step text)
+  const steps: PlanStep[] = []
+  const lines = text.split('\n')
+
+  for (const line of lines) {
+    const stepMatch = line.match(/^\s*(\d+)\.\s+(.+)$/)
+    if (stepMatch) {
+      steps.push({ index: parseInt(stepMatch[1]), text: stepMatch[2].trim() })
+    }
+  }
+
+  if (steps.length === 0) return null
+
+  // Extract risks — look for ⚠️ or "Riesgo"/"Nota"/"Warning" patterns
+  let risks: string | null = null
+  const risksPatterns = [
+    /⚠️\s*([\s\S]*?)(?=\n\n|¿Procedo|$)/i,
+    /(?:Riesg[oa]s?|Notas?|Advertencia|Warning):\s*([\s\S]*?)(?=\n\n|¿Procedo|$)/i,
+  ]
+  for (const pattern of risksPatterns) {
+    const match = text.match(pattern)
+    if (match && match[1].trim()) {
+      risks = match[1].trim()
+      break
+    }
+  }
+
+  // Find which message index this plan is in (passed externally via caller)
+  return { steps, risks, messageIndex: -1 }
+}
+
 export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose }: HermesCopilotPanelProps) {
   const [allState, setAllState] = useState<Record<string, CopilotSessionState>>(() => loadState())
   const [message, setMessage] = useState('')
@@ -117,6 +168,11 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
   const [busySince, setBusySince] = useState<number | null>(null)
   const [elapsedMs, setElapsedMs] = useState(0)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [currentPlan, setCurrentPlan] = useState<DetectedPlan | null>(null)
+  const [planStatus, setPlanStatus] = useState<PlanAction | null>(null)
+  const [modifyText, setModifyText] = useState('')
+  const [showModifyInput, setShowModifyInput] = useState(false)
+  const [planMessageIndex, setPlanMessageIndex] = useState<number>(-1)
   const session = sessions.find(s => s.name === currentSessionName)
   const rawState = currentSessionName ? (allState[currentSessionName] || defaultState()) : defaultState()
   const state: CopilotSessionState = {
@@ -145,6 +201,41 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
   useEffect(() => {
     if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight
   }, [state.messages.length])
+
+  // Detect plan from latest assistant messages
+  useEffect(() => {
+    if (!state.messages.length) {
+      setCurrentPlan(null)
+      setPlanStatus(null)
+      setPlanMessageIndex(-1)
+      return
+    }
+
+    // Search backwards for the most recent assistant message containing a plan
+    for (let i = state.messages.length - 1; i >= 0; i--) {
+      const m = state.messages[i]
+      if (m.role !== 'assistant') continue
+      const plan = parsePlan(m.text)
+      if (plan) {
+        // Only update if this is a new plan (different message than current)
+        if (i !== planMessageIndex) {
+          setCurrentPlan({ ...plan, messageIndex: i })
+          setPlanStatus('pending')
+          setPlanMessageIndex(i)
+          setModifyText('')
+          setShowModifyInput(false)
+        }
+        return
+      }
+    }
+
+    // No plan found in any assistant message
+    if (planMessageIndex !== -1) {
+      setCurrentPlan(null)
+      setPlanStatus(null)
+      setPlanMessageIndex(-1)
+    }
+  }, [state.messages, planMessageIndex])
   useEffect(() => {
     return () => {
       if (followUpTimerRef.current) window.clearTimeout(followUpTimerRef.current)
@@ -359,10 +450,11 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
     setMessage('')
   }
 
-  const sendMessage = async () => {
-    if (!currentSessionName || !message.trim() || busy) return
-    const text = message.trim()
-    setMessage('')
+  const sendMessage = async (overrideText?: string) => {
+    if (!currentSessionName || busy) return
+    const text = (overrideText || message).trim()
+    if (!text) return
+    if (!overrideText) setMessage('')
     startBusy('calling', 'Enviando mensaje a Copilot…')
     const nextMessages = [...state.messages, { role: 'user' as const, text, at: new Date().toISOString() }]
     latestStateRef.current = { ...state, messages: nextMessages, activeObjective: text, runnerStatus: 'thinking', lastAction: 'Copilot está respondiendo…' }
@@ -379,6 +471,26 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
       appendMessage({ role: 'system', text: e.message || 'Error enviando mensaje', at: new Date().toISOString() })
       updateSessionState({ runnerStatus: 'failed', lastAction: e.message || 'Error enviando mensaje' })
     } finally { stopBusy() }
+  }
+
+  const approvePlan = () => {
+    setPlanStatus('approved')
+    setShowModifyInput(false)
+    sendMessage('Plan aprobado. Procede.')
+  }
+
+  const rejectPlan = () => {
+    setPlanStatus('rejected')
+    setShowModifyInput(false)
+    sendMessage('Plan rechazado. Necesito un enfoque diferente.')
+  }
+
+  const submitModification = () => {
+    if (!modifyText.trim()) return
+    setPlanStatus('modified')
+    setShowModifyInput(false)
+    sendMessage(`Plan modificado. Instrucciones adicionales: ${modifyText.trim()}`)
+    setModifyText('')
   }
 
   const renderMessage = (m: CopilotMessage) => {
@@ -420,14 +532,14 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
   }
 
   return (
-    <aside className="w-[460px] max-w-[48vw] border-l border-border bg-card flex flex-col shrink-0 font-mono text-sm text-foreground">
+    <aside className="fixed inset-0 z-50 md:static md:inset-auto md:z-auto md:w-[460px] md:max-w-[48vw] md:border-l border-border bg-card flex flex-col shrink-0 font-mono text-sm text-foreground">
       <div className="h-11 px-3 border-b border-border flex items-center gap-2 shrink-0">
         <div className="flex-1 min-w-0">
           <div className="text-foreground font-semibold truncate">Copilot</div>
           <div className="text-[10px] text-muted-foreground truncate">{statusLabel(state.runnerStatus)} · {state.mode === 'automatic' ? 'Auto' : state.mode === 'assisted' ? 'Asistido' : 'Manual'} · {title}</div>
         </div>
-        <button onClick={() => setSettingsOpen(v => !v)} title="Opciones" className="px-2 py-1 rounded hover:bg-accent text-muted-foreground hover:text-foreground">⚙</button>
-        <button onClick={onClose} title="Cerrar Copilot" className="px-2 py-1 rounded hover:bg-accent text-muted-foreground hover:text-foreground">×</button>
+        <button onClick={() => setSettingsOpen(v => !v)} title="Opciones" className="px-2 py-1 rounded hover:bg-accent text-muted-foreground hover:text-foreground min-h-[44px] min-w-[44px] flex items-center justify-center">⚙</button>
+        <button onClick={onClose} title="Cerrar Copilot" className="px-2 py-1 rounded hover:bg-accent text-muted-foreground hover:text-foreground min-h-[44px] min-w-[44px] flex items-center justify-center">×</button>
       </div>
 
       {settingsOpen && (
@@ -511,6 +623,102 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
       </div>
 
       <div className="flex-1 min-h-0 flex flex-col p-2 gap-2">
+        {/* Plan approval UI — shown above chat when a plan is detected */}
+        {currentPlan && planStatus !== null && (
+          <div className="rounded-lg border border-primary/40 bg-primary/5 p-3 space-y-2.5 shrink-0">
+            <div className="flex items-center gap-2 text-xs font-semibold text-primary">
+              <span>📋</span>
+              <span>Plan Propuesto</span>
+              {planStatus !== 'pending' && (
+                <span className={`ml-auto text-[10px] font-medium px-1.5 py-0.5 rounded ${
+                  planStatus === 'approved' ? 'bg-[color-mix(in_oklch,var(--success)_15%,transparent)] text-[var(--success)]' :
+                  planStatus === 'modified' ? 'bg-[color-mix(in_oklch,var(--warning)_15%,transparent)] text-[var(--warning)]' :
+                  'bg-[color-mix(in_oklch,var(--destructive)_15%,transparent)] text-[var(--destructive)]'
+                }`}>
+                  {planStatus === 'approved' ? '✓ Aprobado' : planStatus === 'modified' ? '✎ Modificado' : '✗ Rechazado'}
+                </span>
+              )}
+            </div>
+
+            {/* Steps as read-only checklist */}
+            <div className="space-y-1.5 pl-1">
+              {currentPlan.steps.map((step) => (
+                <div key={step.index} className="flex items-start gap-2 text-xs text-foreground">
+                  <span className="mt-0.5 shrink-0 text-muted-foreground">
+                    {planStatus === 'approved' ? '☑' : '☐'}
+                  </span>
+                  <span className="leading-relaxed">{step.text}</span>
+                </div>
+              ))}
+            </div>
+
+            {/* Risks / notes warning box */}
+            {currentPlan.risks && (
+              <div className="rounded border border-[color-mix(in_oklch,var(--warning)_30%,transparent)] bg-[color-mix(in_oklch,var(--warning)_8%,transparent)] p-2 text-xs text-foreground leading-relaxed">
+                <span className="font-semibold text-[var(--warning)]">⚠️ Nota: </span>
+                {currentPlan.risks}
+              </div>
+            )}
+
+            {/* Action buttons — only shown while plan is pending */}
+            {planStatus === 'pending' && !showModifyInput && (
+              <div className="flex gap-2 pt-0.5">
+                <button
+                  disabled={busy}
+                  onClick={approvePlan}
+                  className="flex-1 rounded-md border border-[color-mix(in_oklch,var(--success)_50%,transparent)] bg-[color-mix(in_oklch,var(--success)_12%,transparent)] px-2 py-2 md:py-1.5 text-xs font-medium min-h-[44px] text-[var(--success)] hover:bg-[color-mix(in_oklch,var(--success)_20%,transparent)] transition-colors disabled:opacity-50"
+                >
+                  ✓ Aprobar y proceder
+                </button>
+                <button
+                  disabled={busy}
+                  onClick={() => setShowModifyInput(true)}
+                  className="flex-1 rounded-md border border-[color-mix(in_oklch,var(--warning)_50%,transparent)] bg-[color-mix(in_oklch,var(--warning)_12%,transparent)] px-2 py-2 md:py-1.5 text-xs font-medium min-h-[44px] text-[var(--warning)] hover:bg-[color-mix(in_oklch,var(--warning)_20%,transparent)] transition-colors disabled:opacity-50"
+                >
+                  ✎ Modificar
+                </button>
+                <button
+                  disabled={busy}
+                  onClick={rejectPlan}
+                  className="flex-1 rounded-md border border-[color-mix(in_oklch,var(--destructive)_50%,transparent)] bg-[color-mix(in_oklch,var(--destructive)_12%,transparent)] px-2 py-2 md:py-1.5 text-xs font-medium min-h-[44px] text-[var(--destructive)] hover:bg-[color-mix(in_oklch,var(--destructive)_20%,transparent)] transition-colors disabled:opacity-50"
+                >
+                  ✗ Rechazar
+                </button>
+              </div>
+            )}
+
+            {/* Modification input */}
+            {planStatus === 'pending' && showModifyInput && (
+              <div className="space-y-2 pt-0.5">
+                <textarea
+                  value={modifyText}
+                  onChange={e => setModifyText(e.target.value)}
+                  onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submitModification() } }}
+                  placeholder="Describe las modificaciones al plan…"
+                  rows={2}
+                  className="w-full resize-none rounded border border-border bg-background px-2 py-1.5 text-xs text-foreground outline-none focus:border-primary"
+                />
+                <div className="flex gap-2">
+                  <button
+                    disabled={!modifyText.trim() || busy}
+                    onClick={submitModification}
+                    className="rounded-md border border-[color-mix(in_oklch,var(--warning)_50%,transparent)] bg-[color-mix(in_oklch,var(--warning)_12%,transparent)] px-3 py-1 text-xs font-medium text-[var(--warning)] hover:bg-[color-mix(in_oklch,var(--warning)_20%,transparent)] transition-colors disabled:opacity-50"
+                  >
+                    Enviar modificación
+                  </button>
+                  <button
+                    disabled={busy}
+                    onClick={() => { setShowModifyInput(false); setModifyText('') }}
+                    className="rounded-md border border-border px-3 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
+                  >
+                    Cancelar
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
         <div ref={scrollRef} className="flex-1 min-h-0 overflow-auto rounded border border-border bg-background/60 p-3 space-y-3 text-xs">
           {state.messages.length === 0 ? (
             <div className="text-muted-foreground leading-relaxed">Pulsa “Toma el control” para que Copilot lea la sesión actual. En Auto, las acciones seguras se inyectan y envían directamente en la tmux visible.</div>
@@ -528,8 +736,8 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
           <textarea value={message} disabled={!currentSessionName || busy} onChange={e => setMessage(e.target.value)}
             onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage() } }}
             placeholder={currentSessionName ? 'Dile a Copilot qué hacer…' : 'Abre una sesión primero'}
-            className="flex-1 h-16 resize-none rounded border border-border bg-background px-2 py-1 text-xs text-foreground outline-none focus:border-primary disabled:opacity-50" />
-          <button disabled={!currentSessionName || !message.trim() || busy} onClick={sendMessage}
+            className="flex-1 h-16 md:h-16 min-h-[48px] resize-none rounded border border-border bg-background px-3 py-2 text-xs md:text-xs text-[16px] md:text-xs text-foreground outline-none focus:border-primary disabled:opacity-50" />
+          <button disabled={!currentSessionName || !message.trim() || busy} onClick={() => sendMessage()}
             className="self-end rounded border border-border px-3 py-2 text-xs text-foreground hover:bg-accent disabled:text-muted-foreground disabled:opacity-50">
             Enviar
           </button>

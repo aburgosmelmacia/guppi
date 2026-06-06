@@ -633,11 +633,11 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
           />
         )}
         <div className="flex-1 flex flex-col overflow-hidden relative">
-          {hermesSessionName && !hermesOpen && currentView !== 'tasks' && currentView !== 'settings' && currentView !== 'setup' && (
+          {!hermesOpen && currentView !== 'settings' && currentView !== 'setup' && (
             <button
               onClick={() => setHermesOpen(true)}
               title="Abrir Copilot"
-              className="absolute right-3 top-1/2 -translate-y-1/2 z-50 w-12 h-12 rounded-full border border-primary/40 bg-card/95 shadow-xl flex items-center justify-center hover:scale-105 hover:border-primary hover:bg-accent transition-all"
+              className="absolute right-3 bottom-16 md:bottom-auto md:top-1/2 md:-translate-y-1/2 z-50 w-14 h-14 md:w-12 md:h-12 rounded-full border border-primary/40 bg-card/95 shadow-xl flex items-center justify-center hover:scale-105 hover:border-primary hover:bg-accent transition-all"
             >
               <img src={prefs.theme === 'light' ? '/icon-light.png' : '/icon-192.png'} alt="Copilot" className="w-8 h-8 rounded-full" />
             </button>
