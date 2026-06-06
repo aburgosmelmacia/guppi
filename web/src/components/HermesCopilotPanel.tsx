@@ -295,7 +295,13 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
         updateSessionState({ runnerStatus: 'waiting', lastAction: 'Auto-inyección bloqueada para revisión.' })
       }
     } else if (latest.mode === 'automatic' && fromFollowUp && data.ok !== false) {
-      updateSessionState({ runnerStatus: 'waiting', lastAction: 'Copilot espera atención o no encontró siguiente acción segura.' })
+      const needsAttention = /(necesito|requiere|requiero|pido|pedir)\s+(tu\s+)?(aprobaci[oó]n|autorizaci[oó]n|permiso)|¿?autorizas\??|no\s+puedo\s+continuar|bloquead[oa]|necesita\s+atenci[oó]n|pregunta\s+al\s+usuario|dime\s+qu[eé]/i.test(text)
+      if (needsAttention) {
+        updateSessionState({ runnerStatus: 'waiting', lastAction: 'Copilot necesita atención del usuario.' })
+      } else {
+        updateSessionState({ runnerStatus: 'running', lastAction: 'El agente visible sigue trabajando; próxima revisión automática programada.' })
+        scheduleFollowUp(45000)
+      }
     }
   }
 
