@@ -110,6 +110,10 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
   }
   const scrollRef = useRef<HTMLDivElement>(null)
   const followUpTimerRef = useRef<number | null>(null)
+  const latestStateRef = useRef<CopilotSessionState>(state)
+  const latestSessionNameRef = useRef(currentSessionName)
+  latestStateRef.current = state
+  latestSessionNameRef.current = currentSessionName
 
   useEffect(() => { saveState(allState) }, [allState])
   useEffect(() => {
@@ -207,7 +211,8 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
 
   const scheduleFollowUp = (delayMs = 18000) => {
     if (followUpTimerRef.current) window.clearTimeout(followUpTimerRef.current)
-    if (state.mode !== 'automatic' || !currentSessionName) return
+    const latest = latestStateRef.current
+    if (latest.mode !== 'automatic' || !latestSessionNameRef.current || !latest.activeObjective) return
     followUpTimerRef.current = window.setTimeout(() => {
       followUpTimerRef.current = null
       requestFollowUp()
@@ -215,8 +220,10 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
   }
 
   async function requestFollowUp() {
-    if (!currentSessionName || busy || state.mode !== 'automatic') return
-    const objective = state.activeObjective || state.messages.filter(m => m.role === 'user').slice(-1)[0]?.text || 'continúa con el cometido activo'
+    const latest = latestStateRef.current
+    const session = latestSessionNameRef.current
+    if (!session || busy || latest.mode !== 'automatic' || !latest.activeObjective) return
+    const objective = latest.activeObjective
     startBusy('capturing', 'Copilot está revisando si debe continuar…')
     try {
       setPhase('calling')
@@ -224,10 +231,10 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
       const res = await fetch('/api/hermes/message', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          session: currentSessionName,
-          mode: state.mode,
+          session,
+          mode: latest.mode,
           message: `Seguimiento automático del cometido activo: ${objective}\n\nRevisa la salida visible. Si el cometido ya terminó de verdad, empieza la respuesta con una línea que contenga solo COMETIDO_TERMINADO y después resume. Si NO terminó, no escribas COMETIDO_TERMINADO en ninguna parte. Si requiere atención del usuario, pregunta claramente. Si debe continuar, devuelve un único bloque GUPPI_INJECT con la siguiente instrucción corta para la sesión visible.`,
-          transcript: transcript(state.messages),
+          transcript: transcript(latest.messages),
         }),
       })
       if (!res.ok) throw new Error(await res.text())
@@ -268,15 +275,16 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
     const normalizedText = text.trim()
     const firstLine = normalizedText.split(/\r?\n/, 1)[0]?.trim() || ''
     const done = /^COMETIDO_TERMINADO\b/i.test(firstLine)
-      && !/\b(no|sigue|contin[uú]a|continuar|no\s+ha\s+terminado|apenas\s+est[aá]|no\s+est[aá]\s+(hecho|terminado|completado))\b/i.test(normalizedText)
+      && !/\b(no|sigue|contin[uú]a|continuar|no\s+ha\s+terminado|apenas\s+est[aá]|no\s+est[aá]\s+(hecho|terminado|completado)|nunca\s+recibi[oó]|se\s+qued[oó]\s+esperando|dime\s+qu[eé]|no\s+hay\s+nada\s+que\s+continuar)\b/i.test(normalizedText)
+    const latest = latestStateRef.current
     updateSessionState({
       runnerStatus: data.ok === false ? 'failed' : done ? 'completed' : 'running',
       lastAction: data.ok === false ? (data.error || 'Copilot falló') : done ? 'Cometido terminado.' : (fromFollowUp ? 'Seguimiento revisado.' : 'Respuesta recibida.'),
-      activeObjective: done ? '' : state.activeObjective,
+      activeObjective: done ? '' : latest.activeObjective,
     })
     if (done) return
     const inject = extractInjectBlock(text)
-    if (state.mode === 'automatic' && data.ok !== false && inject) {
+    if (latest.mode === 'automatic' && data.ok !== false && inject) {
       if (canAutoInject(inject)) {
         appendTrace('Auto', `Bloque inyectable detectado (${inject.length} chars)`)
         await injectIntoSession(inject, true)
@@ -286,7 +294,7 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
         appendMessage({ role: 'system', text: 'Auto-inyección bloqueada: Copilot intentó inyectar un bloque demasiado largo o con pinta de patch/código. Revísalo manualmente.', at: new Date().toISOString() })
         updateSessionState({ runnerStatus: 'waiting', lastAction: 'Auto-inyección bloqueada para revisión.' })
       }
-    } else if (state.mode === 'automatic' && fromFollowUp && data.ok !== false) {
+    } else if (latest.mode === 'automatic' && fromFollowUp && data.ok !== false) {
       updateSessionState({ runnerStatus: 'waiting', lastAction: 'Copilot espera atención o no encontró siguiente acción segura.' })
     }
   }
@@ -325,6 +333,7 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
     setMessage('')
     startBusy('calling', 'Enviando mensaje a Copilot…')
     const nextMessages = [...state.messages, { role: 'user' as const, text, at: new Date().toISOString() }]
+    latestStateRef.current = { ...state, messages: nextMessages, activeObjective: text, runnerStatus: 'thinking', lastAction: 'Copilot está respondiendo…' }
     appendMessage(nextMessages[nextMessages.length - 1])
     updateSessionState({ runnerStatus: 'thinking', lastAction: 'Copilot está respondiendo…', activeObjective: text })
     try {
