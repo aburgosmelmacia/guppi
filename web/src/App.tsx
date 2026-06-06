@@ -5,6 +5,7 @@ import { Overview } from './components/Overview'
 import { FullscreenView, type TabInfo } from './components/FullscreenView'
 import { TabbedView } from './components/TabbedView'
 import { NotionTasks } from './components/NotionTasks'
+import { TaskBoard } from './components/TaskBoard'
 import { QuickSwitcher } from './components/QuickSwitcher'
 import { NewSessionModal } from './components/NewSessionModal'
 import { NewTaskModal } from './components/NewTaskModal'
@@ -642,7 +643,17 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
             </button>
           )}
           {currentView === 'tasks' ? (
-            <NotionTasks />
+            <div className="flex-1 flex flex-col overflow-hidden">
+              <TaskBoard
+                sessions={sessions}
+                getSessionEvents={getSessionEvents}
+                onJumpToSession={jumpToSession}
+                onStartCopilot={(sk) => { setHermesOpen(true); jumpToSession(sk) }}
+              />
+              <div className="border-t border-border">
+                <NotionTasks />
+              </div>
+            </div>
           ) : currentView === 'split' ? (
             <TabbedView
               sessions={sessions}

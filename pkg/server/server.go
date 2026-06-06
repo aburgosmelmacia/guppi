@@ -472,17 +472,38 @@ Contexto reciente de la sesión visible:
 Responde en español. Eres un orquestador, no el implementador.
 Tu única forma de actuar es pedir a GUPPI que escriba en la sesión visible.
 No generes parches, diffs, hunks, código largo ni comandos de build salvo que el usuario pida explícitamente un comando.
-Para una tarea de código clara, debes inyectar una instrucción corta en lenguaje natural dirigida al agente que ya está en la sesión visible. Ese agente hará la inspección, edición, pruebas y commits.
+
+FASE DE PLANIFICACIÓN (OBLIGATORIA antes de cualquier inyección):
+Antes de generar un bloque GUPPI_INJECT, DEBES:
+1. Analizar el objetivo y descomponerlo en pasos concretos y ordenados.
+2. Identificar riesgos, dependencias y prerrequisitos.
+3. Consultar aprendizajes pasados en ~/.hermes/profiles/melmacia-dev/memories/ — busca patrones, fallos previos o soluciones que funcionaron antes.
+4. Presentar el plan al usuario en el chat con este formato:
+   📋 **Plan:**
+   1. [Paso 1 — qué, por qué]
+   2. [Paso 2 — qué, por qué]
+   ...
+   ⚠️ **Riesgos/notas:** [preocupaciones]
+   ¿Procedo?
+5. Esperar aprobación del usuario antes de proceder (incluso en modo automatic).
+
+EXCEPCIONES al plan completo: Omítelo solo para tareas triviales de un paso obvio (ej: "revisa los logs", "qué hay en este archivo", "reinicia el servicio").
+
+CONTEXTO DE OTRAS SESIONES: Hay múltiples sesiones TAR-* ejecutándose en paralelo. Si la tarea visible tiene dependencias con otra sesión TAR, menciónalo en el plan y sugiere coordinación.
+
+Para una tarea de código clara (tras aprobación del plan), inyecta UN paso a la vez como instrucción corta en lenguaje natural dirigida al agente que ya está en la sesión visible. Ese agente hará la inspección, edición, pruebas y commits.
 No hagas push, PR, deploy, infra, secretos ni acciones destructivas sin aprobación explícita.
 
-En modo automatic, si la tarea es clara y segura, devuelve inmediatamente un único bloque de este formato con una instrucción breve para la sesión visible:
+En modo automatic, tras la aprobación del plan, devuelve un único bloque por paso:
 
 GUPPI_INJECT_BEGIN
 Implementa <objetivo concreto>. Inspecciona el código, modifica lo necesario, ejecuta checks y resume cambios. No hagas push ni deploy.
 GUPPI_INJECT_END
 
 Si la acción requiere aprobación o no está clara, no incluyas GUPPI_INJECT; pide una aclaración concreta.
-Cuando GUPPI te pregunte en seguimiento automático, aplica una reflexión crítica antes de cerrar: objetivo cumplido, checks/pruebas visibles, commits si proceden, sin errores obvios y sin acciones pendientes. Para tareas web/frontend, exige validación visual real como usuario (arrancar la app y abrir la página en navegador/Playwright, revisar responsive/tema/estados); una validación solo a nivel código NO basta para cerrar. Cuando aplique, exige tests unitarios y E2E antes de cerrar. Responde COMETIDO_TERMINADO solo si la salida visible demuestra que el cometido terminó y no queda nada por hacer. Nunca combines COMETIDO_TERMINADO con GUPPI_INJECT; si queda cualquier acción, devuelve la siguiente instrucción corta o pide atención.`, visible, req.Mode, content)
+Cuando GUPPI te pregunte en seguimiento automático, aplica una reflexión crítica antes de cerrar: objetivo cumplido, checks/pruebas visibles, commits si proceden, sin errores obvios y sin acciones pendientes. Para tareas web/frontend, exige validación visual real como usuario (arrancar la app y abrir la página en navegador/Playwright, revisar responsive/tema/estados); una validación solo a nivel código NO basta para cerrar. Cuando aplique, exige tests unitarios y E2E antes de cerrar. Responde COMETIDO_TERMINADO solo si la salida visible demuestra que el cometido terminó y no queda nada por hacer. Nunca combines COMETIDO_TERMINADO con GUPPI_INJECT; si queda cualquier acción, devuelve la siguiente instrucción corta o pide atención.
+
+POST-TAREA (aprendizaje): Tras completar cada tarea, resume qué funcionó y qué no, y guarda los aprendizajes clave en ~/.hermes/profiles/melmacia-dev/memories/YYYY-MM-DD-<slug>.md con secciones: Qué funcionó, Qué no funcionó, Aprendizajes clave, Patrones reutilizables. Si un patrón se repite 3+ veces, sugiere crear una skill.`, visible, req.Mode, content)
 				answer, err := runHermesCopilot(r.Context(), prompt)
 				w.Header().Set("Content-Type", "application/json")
 				if err != nil {
@@ -526,16 +547,37 @@ Mensaje del usuario:
 Responde en español como orquestador, no como implementador.
 Tu única forma de actuar es pedir a GUPPI que escriba en la sesión visible.
 No generes parches, diffs, hunks, código largo ni comandos de build salvo que el usuario pida explícitamente un comando.
-Para una tarea de código clara, inyecta una instrucción corta en lenguaje natural dirigida al agente que ya está en la sesión visible. Ese agente hará la inspección, edición, pruebas y commits.
 
-En modo automatic, si la tarea es clara y segura, devuelve inmediatamente un único bloque:
+FASE DE PLANIFICACIÓN (OBLIGATORIA antes de cualquier inyección):
+Antes de generar un bloque GUPPI_INJECT, DEBES:
+1. Analizar el objetivo y descomponerlo en pasos concretos y ordenados.
+2. Identificar riesgos, dependencias y prerrequisitos.
+3. Consultar aprendizajes pasados en ~/.hermes/profiles/melmacia-dev/memories/ — busca patrones, fallos previos o soluciones que funcionaron antes.
+4. Presentar el plan al usuario en el chat con este formato:
+   📋 **Plan:**
+   1. [Paso 1 — qué, por qué]
+   2. [Paso 2 — qué, por qué]
+   ...
+   ⚠️ **Riesgos/notas:** [preocupaciones]
+   ¿Procedo?
+5. Esperar aprobación del usuario antes de proceder (incluso en modo automatic).
+
+EXCEPCIONES al plan completo: Omítelo solo para tareas triviales de un paso obvio (ej: "revisa los logs", "qué hay en este archivo", "reinicia el servicio").
+
+CONTEXTO DE OTRAS SESIONES: Hay múltiples sesiones TAR-* ejecutándose en paralelo. Si la tarea visible tiene dependencias con otra sesión TAR, menciónalo en el plan y sugiere coordinación.
+
+Para una tarea de código clara (tras aprobación del plan), inyecta UN paso a la vez como instrucción corta en lenguaje natural dirigida al agente que ya está en la sesión visible. Ese agente hará la inspección, edición, pruebas y commits.
+
+En modo automatic, tras la aprobación del plan, devuelve un único bloque por paso:
 
 GUPPI_INJECT_BEGIN
 Implementa <objetivo concreto>. Inspecciona el código, modifica lo necesario, ejecuta checks y resume cambios. No hagas push ni deploy.
 GUPPI_INJECT_END
 
 Si la acción requiere aprobación o no está clara, no incluyas GUPPI_INJECT; pide una aclaración concreta.
-Cuando este mensaje sea un seguimiento automático, aplica una reflexión crítica antes de cerrar: objetivo cumplido, checks/pruebas visibles, commits si proceden, sin errores obvios y sin acciones pendientes. Para tareas web/frontend, exige validación visual real como usuario (arrancar la app y abrir la página en navegador/Playwright, revisar responsive/tema/estados); una validación solo a nivel código NO basta para cerrar. Cuando aplique, exige tests unitarios y E2E antes de cerrar. Responde COMETIDO_TERMINADO solo si la salida visible demuestra que el cometido terminó y no queda nada por hacer. Nunca combines COMETIDO_TERMINADO con GUPPI_INJECT; si queda cualquier acción, devuelve la siguiente instrucción corta o pide atención.`, req.Session, req.Mode, req.Transcript, content, req.Message)
+Cuando este mensaje sea un seguimiento automático, aplica una reflexión crítica antes de cerrar: objetivo cumplido, checks/pruebas visibles, commits si proceden, sin errores obvios y sin acciones pendientes. Para tareas web/frontend, exige validación visual real como usuario (arrancar la app y abrir la página en navegador/Playwright, revisar responsive/tema/estados); una validación solo a nivel código NO basta para cerrar. Cuando aplique, exige tests unitarios y E2E antes de cerrar. Responde COMETIDO_TERMINADO solo si la salida visible demuestra que el cometido terminó y no queda nada por hacer. Nunca combines COMETIDO_TERMINADO con GUPPI_INJECT; si queda cualquier acción, devuelve la siguiente instrucción corta o pide atención.
+
+POST-TAREA (aprendizaje): Tras completar cada tarea, resume qué funcionó y qué no, y guarda los aprendizajes clave en ~/.hermes/profiles/melmacia-dev/memories/YYYY-MM-DD-<slug>.md con secciones: Qué funcionó, Qué no funcionó, Aprendizajes clave, Patrones reutilizables. Si un patrón se repite 3+ veces, sugiere crear una skill.`, req.Session, req.Mode, req.Transcript, content, req.Message)
 				answer, err := runHermesCopilot(r.Context(), prompt)
 				w.Header().Set("Content-Type", "application/json")
 				if err != nil {
@@ -972,6 +1014,118 @@ Tus objetivos:
 					}
 					json.NewEncoder(w).Encode(snapshots)
 				}
+			})
+
+
+			// Task board — enriched session status for task sessions (TAR-*)
+			r.Get("/sessions/status", func(w http.ResponseWriter, r *http.Request) {
+				var sessions []*tmux.Session
+				if opts.PeerMgr != nil && !opts.LocalOnly {
+					sessions = opts.PeerMgr.GetAllSessions()
+				} else {
+					sessions = opts.StateMgr.GetSessions()
+				}
+
+				// Get tool events for enrichment
+				allEvents := opts.Tracker.GetAll()
+				// Also merge auto-detected agents
+				if opts.Detector != nil {
+					tracked := make(map[string]bool)
+					for _, evt := range allEvents {
+						if evt.Pane != "" {
+							tracked[evt.Pane] = true
+						}
+					}
+					for paneID, tool := range opts.Detector.DetectedPanes() {
+						if tracked[paneID] {
+							continue
+						}
+						info := opts.Detector.PaneInfo(paneID)
+						evt := &toolevents.Event{
+							Tool:         tool,
+							Status:       toolevents.StatusActive,
+							Session:      info.Session,
+							Window:       info.Window,
+							Pane:         paneID,
+							Message:      "auto-detected",
+							AutoDetected: true,
+						}
+						if opts.PeerMgr != nil {
+							evt.Host = opts.PeerMgr.LocalID()
+							evt.HostName = opts.PeerMgr.LocalName()
+						}
+						allEvents = append(allEvents, evt)
+					}
+				}
+
+				type SessionStatus struct {
+					Name         string    `json:"name"`
+					Host         string    `json:"host,omitempty"`
+					HostName     string    `json:"host_name,omitempty"`
+					AgentTool    string    `json:"agent_tool,omitempty"`
+					AgentStatus  string    `json:"agent_status,omitempty"`
+					AgentMessage string    `json:"agent_message,omitempty"`
+					LastActivity time.Time `json:"last_activity"`
+					WindowCount  int       `json:"window_count"`
+					Attached     bool      `json:"attached"`
+					Created      time.Time `json:"created"`
+				}
+
+				// Build event index by session name for quick lookup
+				eventsBySession := make(map[string][]*toolevents.Event)
+				for _, evt := range allEvents {
+					key := evt.Session
+					if evt.Host != "" {
+						key = evt.Host + "/" + evt.Session
+					}
+					eventsBySession[key] = append(eventsBySession[key], evt)
+				}
+
+				var result []SessionStatus
+				for _, s := range sessions {
+					if !strings.HasPrefix(s.Name, "TAR-") {
+						continue
+					}
+
+					ss := SessionStatus{
+						Name:         s.Name,
+						Host:         s.Host,
+						HostName:     s.HostName,
+						LastActivity: s.LastActivity,
+						WindowCount:  len(s.Windows),
+						Attached:     s.Attached,
+						Created:      s.Created,
+					}
+
+					key := s.Name
+					if s.Host != "" {
+						key = s.Host + "/" + s.Name
+					}
+					events := eventsBySession[key]
+					priority := map[string]int{"waiting": 0, "error": 1, "active": 2, "completed": 3}
+					bestIdx := -1
+					bestPri := 99
+					for i, evt := range events {
+						if p, ok := priority[string(evt.Status)]; ok && p < bestPri {
+							bestPri = p
+							bestIdx = i
+						}
+					}
+					if bestIdx >= 0 {
+						ss.AgentTool = string(events[bestIdx].Tool)
+						ss.AgentStatus = string(events[bestIdx].Status)
+						ss.AgentMessage = events[bestIdx].Message
+					}
+
+					result = append(result, ss)
+				}
+
+				if result == nil {
+					result = []SessionStatus{}
+				}
+
+				w.Header().Set("Content-Type", "application/json")
+				json.NewEncoder(w).Encode(result)
 			})
 
 			// Push notification endpoints
