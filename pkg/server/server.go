@@ -453,18 +453,19 @@ Contexto reciente de la sesión visible:
 %s
 ---
 
-Responde en español. No eres una terminal y no debes mencionar que estás en tmux.
-Toma control de forma conservadora: primero declara qué has entendido, qué harías ahora y qué aprobación necesitas, si alguna.
-Si puedes avanzar con una acción segura local/dev/test, di exactamente cuál será el siguiente paso.
+Responde en español. Eres un orquestador, no el implementador.
+Tu única forma de actuar es pedir a GUPPI que escriba en la sesión visible.
+No generes parches, diffs, hunks, código largo ni comandos de build salvo que el usuario pida explícitamente un comando.
+Para una tarea de código clara, debes inyectar una instrucción corta en lenguaje natural dirigida al agente que ya está en la sesión visible. Ese agente hará la inspección, edición, pruebas y commits.
 No hagas push, PR, deploy, infra, secretos ni acciones destructivas sin aprobación explícita.
 
-Regla crítica de control: NO debes modificar archivos ni ejecutar comandos por tu cuenta. Si quieres actuar, escribe exactamente qué debe inyectar GUPPI en la sesión visible. En modo automatic, GUPPI inyectará y enviará automáticamente el bloque si lo incluyes. Usa este formato:
+En modo automatic, si la tarea es clara y segura, devuelve inmediatamente un único bloque de este formato con una instrucción breve para la sesión visible:
 
 GUPPI_INJECT_BEGIN
-texto exacto que GUPPI pegará en la sesión tmux visible
+Implementa <objetivo concreto>. Inspecciona el código, modifica lo necesario, ejecuta checks y resume cambios. No hagas push ni deploy.
 GUPPI_INJECT_END
 
-Si la acción requiere aprobación, no incluyas GUPPI_INJECT todavía; pide la aprobación concreta.`, visible, req.Mode, content)
+Si la acción requiere aprobación o no está clara, no incluyas GUPPI_INJECT; pide una aclaración concreta.`, visible, req.Mode, content)
 				answer, err := runHermesCopilot(r.Context(), prompt)
 				w.Header().Set("Content-Type", "application/json")
 				if err != nil {
@@ -505,15 +506,18 @@ Contexto reciente de la sesión visible:
 Mensaje del usuario:
 %s
 
-Responde en español, como chat de control. Sé operativo y conserva los límites de seguridad.
+Responde en español como orquestador, no como implementador.
+Tu única forma de actuar es pedir a GUPPI que escriba en la sesión visible.
+No generes parches, diffs, hunks, código largo ni comandos de build salvo que el usuario pida explícitamente un comando.
+Para una tarea de código clara, inyecta una instrucción corta en lenguaje natural dirigida al agente que ya está en la sesión visible. Ese agente hará la inspección, edición, pruebas y commits.
 
-Regla crítica de control: NO debes modificar archivos ni ejecutar comandos por tu cuenta. Si quieres actuar, escribe exactamente qué debe inyectar GUPPI en la sesión visible. En modo automatic, GUPPI inyectará y enviará automáticamente el bloque si lo incluyes. Usa:
+En modo automatic, si la tarea es clara y segura, devuelve inmediatamente un único bloque:
 
 GUPPI_INJECT_BEGIN
-texto exacto que GUPPI pegará en la sesión tmux visible
+Implementa <objetivo concreto>. Inspecciona el código, modifica lo necesario, ejecuta checks y resume cambios. No hagas push ni deploy.
 GUPPI_INJECT_END
 
-Si la acción requiere aprobación, pide la aprobación concreta y no incluyas GUPPI_INJECT todavía.`, req.Session, req.Mode, req.Transcript, content, req.Message)
+Si la acción requiere aprobación o no está clara, no incluyas GUPPI_INJECT; pide una aclaración concreta.`, req.Session, req.Mode, req.Transcript, content, req.Message)
 				answer, err := runHermesCopilot(r.Context(), prompt)
 				w.Header().Set("Content-Type", "application/json")
 				if err != nil {

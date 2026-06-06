@@ -75,6 +75,14 @@ function extractInjectBlock(text: string): string | null {
   return m ? m[1].trimEnd() : null
 }
 
+function canAutoInject(text: string): boolean {
+  if (text.length > 2500) return false
+  if (/^\s*(diff --git|PATCH|@@\s|---\s|\+\+\+\s)/m.test(text)) return false
+  if (/```/.test(text)) return false
+  if ((text.match(/\n/g) || []).length > 20) return false
+  return true
+}
+
 export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose }: HermesCopilotPanelProps) {
   const [allState, setAllState] = useState<Record<string, CopilotSessionState>>(() => loadState())
   const [message, setMessage] = useState('')
@@ -142,7 +150,14 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
     appendMessage({ role: 'assistant', text, at: new Date().toISOString() })
     updateSessionState({ runnerStatus: data.ok === false ? 'failed' : 'running', lastAction: data.ok === false ? (data.error || 'Copilot falló') : 'Respuesta recibida.' })
     const inject = extractInjectBlock(text)
-    if (state.mode === 'automatic' && data.ok !== false && inject) await injectIntoSession(inject, true)
+    if (state.mode === 'automatic' && data.ok !== false && inject) {
+      if (canAutoInject(inject)) {
+        await injectIntoSession(inject, true)
+      } else {
+        appendMessage({ role: 'system', text: 'Auto-inyección bloqueada: Copilot intentó inyectar un bloque demasiado largo o con pinta de patch/código. Revísalo manualmente.', at: new Date().toISOString() })
+        updateSessionState({ runnerStatus: 'waiting', lastAction: 'Auto-inyección bloqueada para revisión.' })
+      }
+    }
   }
 
   const takeControl = async () => {
