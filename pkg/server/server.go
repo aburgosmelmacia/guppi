@@ -84,9 +84,16 @@ func runHermesCopilot(ctx context.Context, prompt string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, hermesBinaryPath(), "-p", "melmacia-dev", "chat", "-Q", "--source", "tool", "-q", prompt)
-	cmd.Env = append(os.Environ(), "HERMES_QUIET=1", "NO_COLOR=1")
+	env := append(os.Environ(), "HERMES_QUIET=1", "NO_COLOR=1")
+	if key := strings.TrimSpace(os.Getenv("GUPPI_LLM_API_KEY")); key != "" {
+		env = append(env, "DEEPSEEK_API_KEY="+key)
+	}
+	cmd.Env = env
 	out, err := cmd.CombinedOutput()
 	text := strings.TrimSpace(string(out))
+	if strings.Contains(text, "Authentication Fails") || strings.Contains(text, "authentication_error") {
+		text = "Hermes no puede autenticarse con DeepSeek. Renueva GUPPI_LLM_API_KEY / DEEPSEEK_API_KEY y reinicia GUPPI.\n\nDetalle: " + text
+	}
 	if ctx.Err() != nil {
 		return text, ctx.Err()
 	}
