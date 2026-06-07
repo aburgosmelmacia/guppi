@@ -6,6 +6,7 @@ import { FullscreenView, type TabInfo } from './components/FullscreenView'
 import { TabbedView } from './components/TabbedView'
 import { NotionTasks } from './components/NotionTasks'
 import { TaskBoard } from './components/TaskBoard'
+import { TriajeView } from './components/TriajeView'
 import { QuickSwitcher } from './components/QuickSwitcher'
 import { NewSessionModal } from './components/NewSessionModal'
 import { NewTaskModal } from './components/NewTaskModal'
@@ -28,7 +29,7 @@ import { usePreferencesProvider, usePreferences, PreferencesContext } from './ho
 import { useAuth } from './hooks/useAuth'
 import { applyTheme } from './theme'
 
-type View = 'overview' | 'session' | 'settings' | 'setup' | 'split' | 'tasks' | 'fullscreen'
+type View = 'overview' | 'session' | 'settings' | 'setup' | 'split' | 'tasks' | 'triaje' | 'fullscreen'
 
 function getViewFromPath(): { view: View; sessionKey: string | null } {
   if (window.location.pathname === '/settings') {
@@ -42,6 +43,9 @@ function getViewFromPath(): { view: View; sessionKey: string | null } {
   }
   if (window.location.pathname === '/tasks') {
     return { view: 'tasks', sessionKey: null }
+  }
+  if (window.location.pathname === '/triaje-view') {
+    return { view: 'triaje', sessionKey: null }
   }
   // /session/<host>/<name> or /session/<name> (backward compat)
   const hostMatch = window.location.pathname.match(/^\/session\/([^/]+)\/(.+)$/)
@@ -156,6 +160,8 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
       path = '/split'
     } else if (view === 'tasks') {
       path = '/tasks'
+    } else if (view === 'triaje') {
+      path = '/triaje-view'
     } else if (sessKey) {
       const { host, name } = parseSessionKey(sessKey)
       if (host) {
@@ -602,6 +608,7 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
           onSplit={() => navigateTo(null, 'split')}
           onFocus={() => { setFullscreenTabIdx(0); navigateTo(null, 'fullscreen') }}
           onTasks={() => navigateTo(null, 'tasks')}
+          onTriaje={() => navigateTo(null, 'triaje')}
           onThemeToggle={() => {
             const next = prefs.theme === 'light' ? 'dark' : 'light'
             applyTheme(next, prefs.custom_theme)
@@ -642,7 +649,9 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
               <img src={prefs.theme === 'light' ? '/icon-light.png' : '/icon-192.png'} alt="Copilot" className="w-8 h-8 rounded-full" />
             </button>
           )}
-          {currentView === 'tasks' ? (
+          {currentView === 'triaje' ? (
+            <TriajeView />
+          ) : currentView === 'tasks' ? (
             <div className="flex-1 flex flex-col overflow-hidden">
               <TaskBoard
                 sessions={sessions}

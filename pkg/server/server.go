@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"crypto/tls"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,8 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -120,6 +123,86 @@ func runHermesCopilot(ctx context.Context, prompt string) (hermesCopilotResult, 
 		return result, fmt.Errorf("hermes failed: %w", err)
 	}
 	return result, nil
+}
+
+func readSimpleEnvFile(path string) map[string]string {
+	out := map[string]string{}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return out
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") || !strings.Contains(line, "=") {
+			continue
+		}
+		parts := strings.SplitN(line, "=", 2)
+		out[strings.TrimSpace(parts[0])] = strings.Trim(strings.TrimSpace(parts[1]), `"'`)
+	}
+	return out
+}
+
+func getenvWithFile(key string, file map[string]string) string {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		return v
+	}
+	return strings.TrimSpace(file[key])
+}
+
+func newTriageProxy() (http.Handler, error) {
+	env := readSimpleEnvFile("/home/alberto/workspaces/communication-triage-20260507-172047/.env")
+	targetRaw := getenvWithFile("GUPPI_TRIAGE_URL", env)
+	if targetRaw == "" {
+		targetRaw = "http://100.103.95.64:8787"
+	}
+	target, err := url.Parse(targetRaw)
+	if err != nil {
+		return nil, err
+	}
+	user := getenvWithFile("TRIAGE_AUTH_USER", env)
+	pass := getenvWithFile("TRIAGE_AUTH_PASS", env)
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	origDirector := proxy.Director
+	proxy.Director = func(req *http.Request) {
+		origDirector(req)
+		trimmed := strings.TrimPrefix(req.URL.Path, "/triaje")
+		if trimmed == "" {
+			trimmed = "/"
+		}
+		req.URL.Path = trimmed
+		req.URL.RawPath = ""
+		req.Host = target.Host
+		req.Header.Del("Accept-Encoding")
+		if user != "" || pass != "" {
+			req.Header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(user+":"+pass)))
+		}
+	}
+	proxy.ModifyResponse = func(resp *http.Response) error {
+		ct := resp.Header.Get("Content-Type")
+		if !strings.Contains(ct, "text/html") && !strings.Contains(ct, "javascript") && !strings.Contains(ct, "text/css") {
+			return nil
+		}
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			return err
+		}
+		_ = resp.Body.Close()
+		text := string(body)
+		text = strings.ReplaceAll(text, `src="/assets/`, `src="/triaje/assets/`)
+		text = strings.ReplaceAll(text, `href="/assets/`, `href="/triaje/assets/`)
+		text = strings.ReplaceAll(text, `"/api/`, `"/triaje/api/`)
+		text = strings.ReplaceAll(text, `'\/api/`, `'\/triaje/api/`)
+		text = strings.ReplaceAll(text, "`/api/", "`/triaje/api/")
+		text = strings.ReplaceAll(text, `fetch("/api`, `fetch("/triaje/api`)
+		text = strings.ReplaceAll(text, `fetch('/api`, `fetch('/triaje/api`)
+		out := []byte(text)
+		resp.Body = io.NopCloser(strings.NewReader(text))
+		resp.ContentLength = int64(len(out))
+		resp.Header.Del("Content-Encoding")
+		resp.Header.Set("Content-Length", strconv.Itoa(len(out)))
+		return nil
+	}
+	return proxy, nil
 }
 
 var sessionSummaryCache = struct {
@@ -974,7 +1057,6 @@ Tus objetivos:
 				}
 			})
 
-
 			// Task board — enriched session status for task sessions (TAR-*)
 			r.Get("/sessions/status", func(w http.ResponseWriter, r *http.Request) {
 				var sessions []*tmux.Session
@@ -1625,6 +1707,20 @@ Tus objetivos:
 	}
 	if opts.PTYRelay != nil {
 		r.Get("/ws/peer-pty", opts.PTYRelay.HandlePeerPTY)
+	}
+
+	// Triaje section proxy. Keep the Basic Auth credentials server-side and expose it under GUPPI auth.
+	if triageProxy, err := newTriageProxy(); err == nil {
+		if opts.AuthEnabled {
+			authMw := auth.Middleware(opts.SessionMgr)
+			r.With(authMw).Handle("/triaje", triageProxy)
+			r.With(authMw).Handle("/triaje/*", triageProxy)
+		} else {
+			r.Handle("/triaje", triageProxy)
+			r.Handle("/triaje/*", triageProxy)
+		}
+	} else {
+		logger.WithError(err).Warn("triaje proxy disabled")
 	}
 
 	// Serve embedded frontend
