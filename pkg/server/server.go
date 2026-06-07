@@ -449,61 +449,39 @@ func Run(ctx context.Context, opts *Options) error {
 			// Hermes Copilot — asks the melmacia-dev profile to take control through a headless backend call.
 			r.Post("/hermes/control", func(w http.ResponseWriter, r *http.Request) {
 				var req struct {
-					Session string `json:"session"`
-					Mode    string `json:"mode,omitempty"`
+					Session  string   `json:"session"`
+					Sessions []string `json:"sessions,omitempty"`
+					Mode     string   `json:"mode,omitempty"`
 				}
 				if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Session) == "" {
 					http.Error(w, "session is required", http.StatusBadRequest)
 					return
 				}
-				visible := strings.TrimSpace(req.Session)
-				content, _ := opts.Client.CapturePaneLines(visible, 160)
-				prompt := fmt.Sprintf(`Actúas como Copilot para Melmacia Dev.
+				// Build session context — support multi-session
+				sessionNames := req.Sessions
+				if len(sessionNames) == 0 {
+					sessionNames = []string{strings.TrimSpace(req.Session)}
+				}
+				sessionContexts := ""
+				for _, name := range sessionNames {
+					name = strings.TrimSpace(name)
+					if name == "" {
+						continue
+					}
+					c, _ := opts.Client.CapturePaneLines(name, 80)
+					sessionContexts += fmt.Sprintf("\n=== Sesión: %s ===\n%s\n", name, c)
+				}
+				sessionList := strings.Join(sessionNames, ", ")
+				prompt := fmt.Sprintf(`Actúas como Copilot para Melmacia Dev. Lee tu SOUL.md para instrucciones completas.
 
 El usuario ha pulsado: TOMA EL CONTROL.
-Sesión visible asociada: %s
+Sesiones asignadas: %s
 Modo solicitado: %s
 
-Contexto reciente de la sesión visible:
----
+Contexto de las sesiones:
 %s
----
 
-Responde en español. Eres un orquestador, no el implementador.
-Tu única forma de actuar es pedir a GUPPI que escriba en la sesión visible.
-No generes parches, diffs, hunks, código largo ni comandos de build salvo que el usuario pida explícitamente un comando.
-
-FASE DE PLANIFICACIÓN (OBLIGATORIA antes de cualquier inyección):
-Antes de generar un bloque GUPPI_INJECT, DEBES:
-1. Analizar el objetivo y descomponerlo en pasos concretos y ordenados.
-2. Identificar riesgos, dependencias y prerrequisitos.
-3. Consultar aprendizajes pasados en ~/.hermes/profiles/melmacia-dev/memories/ — busca patrones, fallos previos o soluciones que funcionaron antes.
-4. Presentar el plan al usuario en el chat con este formato:
-   📋 **Plan:**
-   1. [Paso 1 — qué, por qué]
-   2. [Paso 2 — qué, por qué]
-   ...
-   ⚠️ **Riesgos/notas:** [preocupaciones]
-   ¿Procedo?
-5. Esperar aprobación del usuario antes de proceder (incluso en modo automatic).
-
-EXCEPCIONES al plan completo: Omítelo solo para tareas triviales de un paso obvio (ej: "revisa los logs", "qué hay en este archivo", "reinicia el servicio").
-
-CONTEXTO DE OTRAS SESIONES: Hay múltiples sesiones TAR-* ejecutándose en paralelo. Si la tarea visible tiene dependencias con otra sesión TAR, menciónalo en el plan y sugiere coordinación.
-
-Para una tarea de código clara (tras aprobación del plan), inyecta UN paso a la vez como instrucción corta en lenguaje natural dirigida al agente que ya está en la sesión visible. Ese agente hará la inspección, edición, pruebas y commits.
-No hagas push, PR, deploy, infra, secretos ni acciones destructivas sin aprobación explícita.
-
-En modo automatic, tras la aprobación del plan, devuelve un único bloque por paso:
-
-GUPPI_INJECT_BEGIN
-Implementa <objetivo concreto>. Inspecciona el código, modifica lo necesario, ejecuta checks y resume cambios. No hagas push ni deploy.
-GUPPI_INJECT_END
-
-Si la acción requiere aprobación o no está clara, no incluyas GUPPI_INJECT; pide una aclaración concreta.
-Cuando GUPPI te pregunte en seguimiento automático, aplica una reflexión crítica antes de cerrar: objetivo cumplido, checks/pruebas visibles, commits si proceden, sin errores obvios y sin acciones pendientes. Para tareas web/frontend, exige validación visual real como usuario (arrancar la app y abrir la página en navegador/Playwright, revisar responsive/tema/estados); una validación solo a nivel código NO basta para cerrar. Cuando aplique, exige tests unitarios y E2E antes de cerrar. Responde COMETIDO_TERMINADO solo si la salida visible demuestra que el cometido terminó y no queda nada por hacer. Nunca combines COMETIDO_TERMINADO con GUPPI_INJECT; si queda cualquier acción, devuelve la siguiente instrucción corta o pide atención.
-
-POST-TAREA (aprendizaje): Tras completar cada tarea, resume qué funcionó y qué no, y guarda los aprendizajes clave en ~/.hermes/profiles/melmacia-dev/memories/YYYY-MM-DD-<slug>.md con secciones: Qué funcionó, Qué no funcionó, Aprendizajes clave, Patrones reutilizables. Si un patrón se repite 3+ veces, sugiere crear una skill.`, visible, req.Mode, content)
+Responde en español. Sigue las instrucciones de tu SOUL.md sobre gestión multi-sesión, fase de recogida de información, planificación, y protocolo de inyección.`, sessionList, req.Mode, sessionContexts)
 				answer, err := runHermesCopilot(r.Context(), prompt)
 				w.Header().Set("Content-Type", "application/json")
 				if err != nil {
@@ -516,19 +494,34 @@ POST-TAREA (aprendizaje): Tras completar cada tarea, resume qué funcionó y qu�
 			// Hermes Copilot chat — sends a follow-up message through the same headless channel.
 			r.Post("/hermes/message", func(w http.ResponseWriter, r *http.Request) {
 				var req struct {
-					Session    string `json:"session"`
-					Mode       string `json:"mode,omitempty"`
-					Message    string `json:"message"`
-					Transcript string `json:"transcript,omitempty"`
+					Session    string   `json:"session"`
+					Sessions   []string `json:"sessions,omitempty"`
+					Mode       string   `json:"mode,omitempty"`
+					Message    string   `json:"message"`
+					Transcript string   `json:"transcript,omitempty"`
 				}
 				if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Session) == "" || strings.TrimSpace(req.Message) == "" {
 					http.Error(w, "session and message are required", http.StatusBadRequest)
 					return
 				}
-				content, _ := opts.Client.CapturePaneLines(strings.TrimSpace(req.Session), 80)
-				prompt := fmt.Sprintf(`Actúas como Copilot para Melmacia Dev.
+				// Build session context — support multi-session
+				sessionNames := req.Sessions
+				if len(sessionNames) == 0 {
+					sessionNames = []string{strings.TrimSpace(req.Session)}
+				}
+				sessionContexts := ""
+				for _, name := range sessionNames {
+					name = strings.TrimSpace(name)
+					if name == "" {
+						continue
+					}
+					c, _ := opts.Client.CapturePaneLines(name, 80)
+					sessionContexts += fmt.Sprintf("\n=== Sesión: %s ===\n%s\n", name, c)
+				}
+				sessionList := strings.Join(sessionNames, ", ")
+				prompt := fmt.Sprintf(`Actúas como Copilot para Melmacia Dev. Lee tu SOUL.md para instrucciones completas.
 
-Sesión visible asociada: %s
+Sesiones asignadas: %s
 Modo solicitado: %s
 
 Transcripción reciente del panel GUPPI:
@@ -536,48 +529,13 @@ Transcripción reciente del panel GUPPI:
 %s
 ---
 
-Contexto reciente de la sesión visible:
----
+Contexto de las sesiones:
 %s
----
 
 Mensaje del usuario:
 %s
 
-Responde en español como orquestador, no como implementador.
-Tu única forma de actuar es pedir a GUPPI que escriba en la sesión visible.
-No generes parches, diffs, hunks, código largo ni comandos de build salvo que el usuario pida explícitamente un comando.
-
-FASE DE PLANIFICACIÓN (OBLIGATORIA antes de cualquier inyección):
-Antes de generar un bloque GUPPI_INJECT, DEBES:
-1. Analizar el objetivo y descomponerlo en pasos concretos y ordenados.
-2. Identificar riesgos, dependencias y prerrequisitos.
-3. Consultar aprendizajes pasados en ~/.hermes/profiles/melmacia-dev/memories/ — busca patrones, fallos previos o soluciones que funcionaron antes.
-4. Presentar el plan al usuario en el chat con este formato:
-   📋 **Plan:**
-   1. [Paso 1 — qué, por qué]
-   2. [Paso 2 — qué, por qué]
-   ...
-   ⚠️ **Riesgos/notas:** [preocupaciones]
-   ¿Procedo?
-5. Esperar aprobación del usuario antes de proceder (incluso en modo automatic).
-
-EXCEPCIONES al plan completo: Omítelo solo para tareas triviales de un paso obvio (ej: "revisa los logs", "qué hay en este archivo", "reinicia el servicio").
-
-CONTEXTO DE OTRAS SESIONES: Hay múltiples sesiones TAR-* ejecutándose en paralelo. Si la tarea visible tiene dependencias con otra sesión TAR, menciónalo en el plan y sugiere coordinación.
-
-Para una tarea de código clara (tras aprobación del plan), inyecta UN paso a la vez como instrucción corta en lenguaje natural dirigida al agente que ya está en la sesión visible. Ese agente hará la inspección, edición, pruebas y commits.
-
-En modo automatic, tras la aprobación del plan, devuelve un único bloque por paso:
-
-GUPPI_INJECT_BEGIN
-Implementa <objetivo concreto>. Inspecciona el código, modifica lo necesario, ejecuta checks y resume cambios. No hagas push ni deploy.
-GUPPI_INJECT_END
-
-Si la acción requiere aprobación o no está clara, no incluyas GUPPI_INJECT; pide una aclaración concreta.
-Cuando este mensaje sea un seguimiento automático, aplica una reflexión crítica antes de cerrar: objetivo cumplido, checks/pruebas visibles, commits si proceden, sin errores obvios y sin acciones pendientes. Para tareas web/frontend, exige validación visual real como usuario (arrancar la app y abrir la página en navegador/Playwright, revisar responsive/tema/estados); una validación solo a nivel código NO basta para cerrar. Cuando aplique, exige tests unitarios y E2E antes de cerrar. Responde COMETIDO_TERMINADO solo si la salida visible demuestra que el cometido terminó y no queda nada por hacer. Nunca combines COMETIDO_TERMINADO con GUPPI_INJECT; si queda cualquier acción, devuelve la siguiente instrucción corta o pide atención.
-
-POST-TAREA (aprendizaje): Tras completar cada tarea, resume qué funcionó y qué no, y guarda los aprendizajes clave en ~/.hermes/profiles/melmacia-dev/memories/YYYY-MM-DD-<slug>.md con secciones: Qué funcionó, Qué no funcionó, Aprendizajes clave, Patrones reutilizables. Si un patrón se repite 3+ veces, sugiere crear una skill.`, req.Session, req.Mode, req.Transcript, content, req.Message)
+Responde en español. Sigue las instrucciones de tu SOUL.md sobre gestión multi-sesión, fase de recogida de información, planificación, y protocolo de inyección.`, sessionList, req.Mode, req.Transcript, sessionContexts, req.Message)
 				answer, err := runHermesCopilot(r.Context(), prompt)
 				w.Header().Set("Content-Type", "application/json")
 				if err != nil {

@@ -92,9 +92,11 @@ function transcript(messages: CopilotMessage[]): string {
   return messages.slice(-10).map(m => `${m.role}: ${m.text}`).join('\n\n')
 }
 
-function extractInjectBlock(text: string): string | null {
-  const m = text.match(/GUPPI_INJECT_BEGIN\s*\n([\s\S]*?)\n?GUPPI_INJECT_END/i) || text.match(/```guppi-inject\s*\n([\s\S]*?)```/i)
-  return m ? m[1].trimEnd() : null
+function extractInjectBlock(text: string): { text: string; session: string | null } | null {
+  const m = text.match(/GUPPI_INJECT_BEGIN\s*(\S*)\s*\n([\s\S]*?)\n?GUPPI_INJECT_END/i) || text.match(/```guppi-inject\s*(\S*)\s*\n([\s\S]*?)```/i)
+  if (!m) return null
+  const session = m[1]?.trim() || null
+  return { text: m[2].trimEnd(), session }
 }
 
 function canAutoInject(text: string): boolean {
@@ -162,6 +164,11 @@ function parsePlan(text: string): DetectedPlan | null {
 
 export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose }: HermesCopilotPanelProps) {
   const [allState, setAllState] = useState<Record<string, CopilotSessionState>>(() => loadState())
+  const [managedSessions, setManagedSessions] = useState<string[]>(() => {
+    try { return JSON.parse(localStorage.getItem('guppi:copilot-sessions:' + currentSessionName) || '[]') } catch { return [] }
+  })
+  const [sessionPickerOpen, setSessionPickerOpen] = useState(false)
+  const [sessionPickerSearch, setSessionPickerSearch] = useState('')
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
   const [phase, setPhase] = useState<CopilotPhase>('idle')
@@ -191,6 +198,9 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
   busyRef.current = busy
 
   useEffect(() => { saveState(allState) }, [allState])
+  useEffect(() => {
+    try { localStorage.setItem('guppi:copilot-sessions:' + currentSessionName, JSON.stringify(managedSessions)) } catch {}
+  }, [managedSessions, currentSessionName])
   useEffect(() => {
     if (!busySince) { setElapsedMs(0); return }
     const tick = () => setElapsedMs(Date.now() - busySince)
@@ -359,15 +369,16 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
     } finally { stopBusy() }
   }
 
-  const injectIntoSession = async (text: string, auto = false) => {
-    if (!currentSessionName || !text || (busy && !auto)) return
+  const injectIntoSession = async (text: string, targetSession?: string, auto = false) => {
+    const sess = targetSession || currentSessionName
+    if (!sess || !text || (busy && !auto)) return
     startBusy('injecting', auto ? 'Auto-inyectando en la sesión visible…' : 'Inyectando en la sesión visible…')
     appendMessage({ role: 'system', text: auto ? 'Auto: inyectando en la sesión visible…' : 'Inyectando en la sesión visible…', at: new Date().toISOString() })
     try {
       const res = await fetch('/api/hermes/inject', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ session: currentSessionName, text, enter: true }),
+        body: JSON.stringify({ session: sess, text, enter: true }),
       })
       if (!res.ok) throw new Error(await res.text())
       appendMessage({ role: 'system', text: 'Texto inyectado y enviado en la sesión tmux visible. Copilot seguirá vigilando el resultado.', at: new Date().toISOString() })
@@ -402,12 +413,12 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
     }
     const inject = extractInjectBlock(text)
     if (latest.mode === 'automatic' && data.ok !== false && inject) {
-      if (canAutoInject(inject)) {
-        appendTrace('Auto', `Bloque inyectable detectado (${inject.length} chars)`)
-        await injectIntoSession(inject, true)
+      if (canAutoInject(inject.text)) {
+        appendTrace('Auto', `Bloque inyectable detectado (${inject.text.length} chars)`)
+        await injectIntoSession(inject.text, inject.session || undefined, true)
       } else {
         setPhase('blocked')
-        appendTrace('Bloqueado', `Auto-inyección rechazada (${inject.length} chars)`)
+        appendTrace('Bloqueado', `Auto-inyección rechazada (${inject.text.length} chars)`)
         appendMessage({ role: 'system', text: 'Auto-inyección bloqueada: Copilot intentó inyectar un bloque demasiado largo o con pinta de patch/código. Revísalo manualmente.', at: new Date().toISOString() })
         updateSessionState({ runnerStatus: 'waiting', lastAction: 'Auto-inyección bloqueada para revisión.' })
       }
@@ -431,7 +442,7 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
       updateSessionState({ runnerStatus: 'thinking', lastAction: 'Consultando Copilot con contexto de la sesión…' })
       const res = await fetch('/api/hermes/control', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ session: currentSessionName, mode: state.mode }),
+        body: JSON.stringify({ session: currentSessionName, sessions: managedSessions.length > 0 ? managedSessions : undefined, mode: state.mode }),
       })
       if (!res.ok) throw new Error(await res.text())
       await handleAssistantResponse(await res.json())
@@ -463,7 +474,7 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
     try {
       const res = await fetch('/api/hermes/message', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ session: currentSessionName, mode: state.mode, message: text, transcript: transcript(nextMessages) }),
+        body: JSON.stringify({ session: currentSessionName, sessions: managedSessions.length > 0 ? managedSessions : undefined, mode: state.mode, message: text, transcript: transcript(nextMessages) }),
       })
       if (!res.ok) throw new Error(await res.text())
       await handleAssistantResponse(await res.json())
@@ -518,7 +529,7 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
           >{m.text}</Markdown>
         </div>
         {injection && state.mode !== 'automatic' && (
-          <button disabled={busy} onClick={() => injectIntoSession(injection)} className="mt-2 rounded border border-primary bg-primary/10 px-2 py-1 text-[11px] text-primary hover:bg-primary/15 disabled:opacity-50">
+          <button disabled={busy} onClick={() => injection && injectIntoSession(injection.text, injection.session || undefined)} className="mt-2 rounded border border-primary bg-primary/10 px-2 py-1 text-[11px] text-primary hover:bg-primary/15 disabled:opacity-50">
             Inyectar y enviar
           </button>
         )}
@@ -563,6 +574,50 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
             >
               Limpiar chat
             </button>
+          </div>
+          {/* Session picker */}
+          <div className="space-y-1">
+            <div className="flex items-center justify-between">
+              <div className="text-[10px] uppercase tracking-wide text-muted-foreground">Sesiones gestionadas</div>
+              <button onClick={() => setSessionPickerOpen(v => !v)} className="text-[10px] text-primary hover:underline">
+                {sessionPickerOpen ? 'Cerrar' : '+ Añadir'}
+              </button>
+            </div>
+            {managedSessions.length > 0 ? (
+              <div className="flex flex-wrap gap-1">
+                {managedSessions.map(s => (
+                  <span key={s} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] bg-primary/10 border border-primary/20 text-primary">
+                    {s}
+                    <button onClick={() => setManagedSessions(prev => prev.filter(x => x !== s))} className="text-primary/60 hover:text-primary ml-0.5">&times;</button>
+                  </span>
+                ))}
+              </div>
+            ) : (
+              <div className="text-[11px] text-muted-foreground/60">Solo la sesión visible ({currentSessionName || 'ninguna'})</div>
+            )}
+            {sessionPickerOpen && (
+              <div className="rounded border border-border bg-background p-2 space-y-1 max-h-32 overflow-auto">
+                <input
+                  value={sessionPickerSearch}
+                  onChange={e => setSessionPickerSearch(e.target.value)}
+                  placeholder="Buscar sesión..."
+                  className="w-full text-[11px] px-2 py-1 rounded border border-border bg-card text-foreground outline-none focus:border-primary"
+                />
+                {sessions.filter(s => s.name !== currentSessionName && (sessionPickerSearch === '' || s.name.toLowerCase().includes(sessionPickerSearch.toLowerCase()))).slice(0, 10).map(s => (
+                  <button
+                    key={s.name}
+                    onClick={() => {
+                      if (!managedSessions.includes(s.name)) setManagedSessions(prev => [...prev, s.name])
+                      setSessionPickerSearch('')
+                    }}
+                    disabled={managedSessions.includes(s.name)}
+                    className="w-full text-left text-[11px] px-2 py-1 rounded hover:bg-accent text-foreground disabled:opacity-40 disabled:cursor-default"
+                  >
+                    {s.name} {managedSessions.includes(s.name) ? '(ya añadida)' : ''}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
           <div className="rounded border border-border bg-card/60 p-2 max-h-32 overflow-auto">
             <div className="text-[10px] uppercase tracking-wide text-muted-foreground mb-1">Actividad</div>
