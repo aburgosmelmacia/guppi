@@ -652,14 +652,16 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
           {currentView === 'triaje' ? (
             <TriajeView />
           ) : currentView === 'tasks' ? (
-            <div className="flex-1 flex flex-col overflow-hidden">
-              <TaskBoard
-                sessions={sessions}
-                getSessionEvents={getSessionEvents}
-                onJumpToSession={jumpToSession}
-                onStartCopilot={(sk) => { setHermesOpen(true); jumpToSession(sk) }}
-              />
-              <div className="border-t border-border">
+            <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+              <div className="h-72 shrink-0 flex flex-col overflow-hidden">
+                <TaskBoard
+                  sessions={sessions}
+                  getSessionEvents={getSessionEvents}
+                  onJumpToSession={jumpToSession}
+                  onStartCopilot={(sk) => { setHermesOpen(true); jumpToSession(sk) }}
+                />
+              </div>
+              <div className="flex-1 min-h-0 flex border-t border-border overflow-hidden">
                 <NotionTasks />
               </div>
             </div>
