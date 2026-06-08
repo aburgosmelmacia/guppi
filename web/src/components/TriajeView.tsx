@@ -52,6 +52,12 @@ type SelectedResponse = { item: TriageItem; latestRun: TriageRun | null }
 type Notice = { kind: 'info' | 'error' | 'success'; text: string }
 
 const statuses = ['all', 'pending', 'awaiting_review', 'accepted', 'cancelled', 'no_action', 'error']
+const responsibleOptions = [
+  { id: '8acc5918-3e63-400c-8925-70f8f2753aa4', name: 'Alberto Burgos' },
+  { id: '8d33881f-cff1-4eb5-b9fb-0e465df64720', name: 'Andrés Novella' },
+  { id: '97e51e26-420b-4d61-bf01-90b6f5ba9619', name: 'Carlos Ramírez' },
+  { id: 'f97bbc8e-c71d-4d6e-acf5-a66a2fa7b58b', name: 'Román Mestre' },
+]
 const statusLabels: Record<string, string> = {
   all: 'Todos',
   pending: 'Pendiente',
@@ -146,6 +152,30 @@ function textValue(value: unknown) {
   return value === null || value === undefined ? '' : String(value)
 }
 
+function planToText(value: unknown) {
+  if (!value) return ''
+  if (typeof value === 'string') return value
+  if (typeof value === 'object') {
+    const plan = value as { title?: string; steps?: Array<{ order?: number; action?: string; owner?: string | null; due_at?: string | null }> }
+    const lines: string[] = []
+    if (plan.title) lines.push(plan.title)
+    for (const step of plan.steps || []) {
+      const prefix = step.order ? `${step.order}. ` : '- '
+      const meta = [step.owner ? `Responsable: ${step.owner}` : '', step.due_at ? `Vence: ${step.due_at}` : ''].filter(Boolean)
+      lines.push(`${prefix}${step.action || ''}${meta.length ? ` (${meta.join(' · ')})` : ''}`.trim())
+    }
+    return lines.join('\n')
+  }
+  return String(value)
+}
+
+function initialResponsibleIds(props: Record<string, unknown>) {
+  const raw = props.responsable_ids || props.responsables
+  if (Array.isArray(raw)) return raw.map(String)
+  if (raw) return [String(raw)]
+  return ['8acc5918-3e63-400c-8925-70f8f2753aa4']
+}
+
 function EditableNotionAction({ action, onSaved }: { action: NotionAction; onSaved: () => Promise<void> }) {
   const props = action.properties_json || action.properties || {}
   const missing = action.missing_fields_json || action.missing_fields || []
@@ -157,11 +187,16 @@ function EditableNotionAction({ action, onSaved }: { action: NotionAction; onSav
     nombre: textValue(props.nombre),
     descripcion: textValue(props.descripcion || props.description),
     contenido_extraido: textValue(props.contenido_extraido || props.extracted_content),
-    plan: textValue(props.plan ? JSON.stringify(props.plan, null, 2) : ''),
+    plan: planToText(props.plan),
     urgencia: textValue(props.urgencia || 'Media'),
     dificultad: textValue(props.dificultad || 'Media'),
     estimacion_horas: textValue(props.estimacion_horas || props.estimacion || ''),
     fecha_limite: textValue(props.fecha_limite || ''),
+    responsable_ids: initialResponsibleIds(props),
+    planificacion_mode: props.planificacion && typeof props.planificacion === 'object' ? 'range' : 'single',
+    planificacion_fecha: typeof props.planificacion === 'string' ? props.planificacion.slice(0, 10) : '',
+    planificacion_inicio: props.planificacion && typeof props.planificacion === 'object' ? textValue((props.planificacion as any).start).slice(0, 10) : '',
+    planificacion_fin: props.planificacion && typeof props.planificacion === 'object' ? textValue((props.planificacion as any).end).slice(0, 10) : '',
   }))
   const [propertiesText, setPropertiesText] = useState(JSON.stringify(props, null, 2))
   const [saving, setSaving] = useState(false)
@@ -174,11 +209,16 @@ function EditableNotionAction({ action, onSaved }: { action: NotionAction; onSav
       nombre: textValue(nextProps.nombre),
       descripcion: textValue(nextProps.descripcion || nextProps.description),
       contenido_extraido: textValue(nextProps.contenido_extraido || nextProps.extracted_content),
-      plan: textValue(nextProps.plan ? JSON.stringify(nextProps.plan, null, 2) : ''),
+      plan: planToText(nextProps.plan),
       urgencia: textValue(nextProps.urgencia || 'Media'),
       dificultad: textValue(nextProps.dificultad || 'Media'),
       estimacion_horas: textValue(nextProps.estimacion_horas || nextProps.estimacion || ''),
       fecha_limite: textValue(nextProps.fecha_limite || ''),
+      responsable_ids: initialResponsibleIds(nextProps),
+      planificacion_mode: nextProps.planificacion && typeof nextProps.planificacion === 'object' ? 'range' : 'single',
+      planificacion_fecha: typeof nextProps.planificacion === 'string' ? nextProps.planificacion.slice(0, 10) : '',
+      planificacion_inicio: nextProps.planificacion && typeof nextProps.planificacion === 'object' ? textValue((nextProps.planificacion as any).start).slice(0, 10) : '',
+      planificacion_fin: nextProps.planificacion && typeof nextProps.planificacion === 'object' ? textValue((nextProps.planificacion as any).end).slice(0, 10) : '',
     })
     setPropertiesText(JSON.stringify(nextProps, null, 2))
     setError(null)
@@ -191,18 +231,22 @@ function EditableNotionAction({ action, onSaved }: { action: NotionAction; onSav
     try {
       let properties: Record<string, unknown>
       if (isTaskAction) {
-        let parsedPlan: unknown = undefined
-        if (form.plan.trim()) parsedPlan = JSON.parse(form.plan)
+        const planificacion = form.planificacion_mode === 'range'
+          ? { start: form.planificacion_inicio || undefined, end: form.planificacion_fin || undefined }
+          : form.planificacion_fecha || undefined
         properties = {
           ...props,
           nombre: form.nombre,
           descripcion: form.descripcion,
           contenido_extraido: form.contenido_extraido,
-          plan: parsedPlan,
+          plan: form.plan,
           urgencia: form.urgencia,
           dificultad: form.dificultad,
           estimacion_horas: form.estimacion_horas ? Number(form.estimacion_horas) : undefined,
           fecha_limite: form.fecha_limite || undefined,
+          responsable_ids: form.responsable_ids,
+          responsables: form.responsable_ids,
+          planificacion,
         }
       } else {
         properties = propertiesText.trim() ? JSON.parse(propertiesText) : {}
@@ -213,7 +257,7 @@ function EditableNotionAction({ action, onSaved }: { action: NotionAction; onSav
       })
       await onSaved()
     } catch (e: any) {
-      setError(e instanceof SyntaxError ? 'El plan o JSON no es válido.' : (e.message || 'No se pudo guardar la acción'))
+      setError(e instanceof SyntaxError ? 'El JSON no es válido.' : (e.message || 'No se pudo guardar la acción'))
     } finally {
       setSaving(false)
     }
@@ -233,12 +277,32 @@ function EditableNotionAction({ action, onSaved }: { action: NotionAction; onSav
           <label className="block text-xs font-medium text-muted-foreground">Resumen de la acción<textarea value={summary} disabled={executed} onChange={e => setSummary(e.target.value)} className={`${inputClass} min-h-16`} /></label>
           <label className="block text-xs font-medium text-muted-foreground">Descripción<textarea value={form.descripcion} disabled={executed} onChange={e => setForm({ ...form, descripcion: e.target.value })} className={`${inputClass} min-h-24`} /></label>
           <label className="block text-xs font-medium text-muted-foreground">Contenido extraído<textarea value={form.contenido_extraido} disabled={executed} onChange={e => setForm({ ...form, contenido_extraido: e.target.value })} className={`${inputClass} min-h-24`} /></label>
-          <label className="block text-xs font-medium text-muted-foreground">Plan<textarea value={form.plan} disabled={executed} onChange={e => setForm({ ...form, plan: e.target.value })} className={`${inputClass} min-h-32 font-mono text-xs`} /></label>
+          <label className="block text-xs font-medium text-muted-foreground">Detalle / plan para el agente<textarea value={form.plan} disabled={executed} onChange={e => setForm({ ...form, plan: e.target.value })} className={`${inputClass} min-h-32`} /></label>
+          <label className="block text-xs font-medium text-muted-foreground">Responsable<select multiple value={form.responsable_ids} disabled={executed} onChange={e => setForm({ ...form, responsable_ids: Array.from(e.target.selectedOptions).map(o => o.value) })} className={`${inputClass} min-h-28`}>
+            {responsibleOptions.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}
+          </select><span className="mt-1 block text-[11px] text-muted-foreground">Puedes seleccionar uno o varios responsables.</span></label>
           <div className="grid grid-cols-2 gap-2">
             <label className="block text-xs font-medium text-muted-foreground">Urgencia<select value={form.urgencia} disabled={executed} onChange={e => setForm({ ...form, urgencia: e.target.value })} className={inputClass}><option>Alta</option><option>Media</option><option>Baja</option></select></label>
             <label className="block text-xs font-medium text-muted-foreground">Dificultad<select value={form.dificultad} disabled={executed} onChange={e => setForm({ ...form, dificultad: e.target.value })} className={inputClass}><option>Alta</option><option>Media</option><option>Baja</option></select></label>
             <label className="block text-xs font-medium text-muted-foreground">Estimación horas<input type="number" min="0" step="0.25" value={form.estimacion_horas} disabled={executed} onChange={e => setForm({ ...form, estimacion_horas: e.target.value })} className={inputClass} /></label>
             <label className="block text-xs font-medium text-muted-foreground">Fecha límite<input type="date" value={form.fecha_limite} disabled={executed} onChange={e => setForm({ ...form, fecha_limite: e.target.value })} className={inputClass} /></label>
+          </div>
+          <div className="rounded-lg border border-border bg-background/50 p-3 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-muted-foreground">Planificación</span>
+              <div className="flex rounded-md border border-border overflow-hidden text-[11px]">
+                <button type="button" disabled={executed} onClick={() => setForm({ ...form, planificacion_mode: 'single' })} className={cn('px-2 py-1', form.planificacion_mode === 'single' ? 'bg-primary text-primary-foreground' : 'hover:bg-accent')}>Fecha única</button>
+                <button type="button" disabled={executed} onClick={() => setForm({ ...form, planificacion_mode: 'range' })} className={cn('px-2 py-1 border-l border-border', form.planificacion_mode === 'range' ? 'bg-primary text-primary-foreground' : 'hover:bg-accent')}>Inicio/fin</button>
+              </div>
+            </div>
+            {form.planificacion_mode === 'range' ? (
+              <div className="grid grid-cols-2 gap-2">
+                <label className="block text-xs text-muted-foreground">Inicio<input type="date" value={form.planificacion_inicio} disabled={executed} onChange={e => setForm({ ...form, planificacion_inicio: e.target.value })} className={inputClass} /></label>
+                <label className="block text-xs text-muted-foreground">Fin<input type="date" value={form.planificacion_fin} disabled={executed} onChange={e => setForm({ ...form, planificacion_fin: e.target.value })} className={inputClass} /></label>
+              </div>
+            ) : (
+              <label className="block text-xs text-muted-foreground">Fecha<input type="date" value={form.planificacion_fecha} disabled={executed} onChange={e => setForm({ ...form, planificacion_fecha: e.target.value })} className={inputClass} /></label>
+            )}
           </div>
         </div>
       ) : (
