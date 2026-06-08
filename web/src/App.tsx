@@ -5,7 +5,6 @@ import { Overview } from './components/Overview'
 import { FullscreenView, type TabInfo } from './components/FullscreenView'
 import { TabbedView } from './components/TabbedView'
 import { NotionTasks } from './components/NotionTasks'
-import { TaskBoard } from './components/TaskBoard'
 import { TriajeView } from './components/TriajeView'
 import { QuickSwitcher } from './components/QuickSwitcher'
 import { NewSessionModal } from './components/NewSessionModal'
@@ -652,18 +651,8 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
           {currentView === 'triaje' ? (
             <TriajeView />
           ) : currentView === 'tasks' ? (
-            <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-              <div className="h-72 shrink-0 flex flex-col overflow-hidden">
-                <TaskBoard
-                  sessions={sessions}
-                  getSessionEvents={getSessionEvents}
-                  onJumpToSession={jumpToSession}
-                  onStartCopilot={(sk) => { setHermesOpen(true); jumpToSession(sk) }}
-                />
-              </div>
-              <div className="flex-1 min-h-0 flex border-t border-border overflow-hidden">
-                <NotionTasks />
-              </div>
+            <div className="flex-1 min-h-0 flex overflow-hidden">
+              <NotionTasks />
             </div>
           ) : currentView === 'split' ? (
             <TabbedView
