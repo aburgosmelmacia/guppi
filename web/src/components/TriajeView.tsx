@@ -202,6 +202,8 @@ function EditableNotionAction({ action, onSaved }: { action: NotionAction; onSav
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
+  const actionPropertiesKey = JSON.stringify(action.properties_json || action.properties || {})
+
   useEffect(() => {
     const nextProps = action.properties_json || action.properties || {}
     setSummary(action.summary || '')
@@ -222,7 +224,7 @@ function EditableNotionAction({ action, onSaved }: { action: NotionAction; onSav
     })
     setPropertiesText(JSON.stringify(nextProps, null, 2))
     setError(null)
-  }, [action.id, action.summary, action.status])
+  }, [action.id, action.summary, action.status, actionPropertiesKey])
 
   async function save() {
     if (!action.id || executed) return
