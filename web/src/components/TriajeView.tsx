@@ -1,29 +1,424 @@
-export function TriajeView() {
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { cn } from '../lib/utils'
+
+type Participant = { name?: string | null; email?: string | null }
+type NotionAction = {
+  id?: string
+  action_type?: string
+  type?: string
+  summary?: string
+  status?: string
+  error_message?: string | null
+  missing_fields_json?: string[]
+  missing_fields?: string[]
+  target_url?: string | null
+  properties_json?: Record<string, unknown>
+  properties?: Record<string, unknown>
+}
+type TriageRun = {
+  id: string
+  status: string
+  requires_action?: boolean | null
+  priority?: string | null
+  category?: string | null
+  summary?: string | null
+  evidence_json?: string[]
+  assumptions_json?: string[]
+  needs_human_input_json?: string[]
+  confidence?: number | null
+  error_message?: string | null
+  completed_at?: string | null
+  plan_json?: { title?: string; steps?: Array<{ order: number; action: string; owner?: string | null; due_at?: string | null }> } | null
+  notion_actions_json?: NotionAction[]
+}
+type TriageItem = {
+  id: string
+  source_type: string
+  provider: string
+  subject: string | null
+  sender_json?: Participant | null
+  recipients_json?: Participant[]
+  received_at: string
+  body_text: string
+  body_html?: string | null
+  metadata_json?: Record<string, unknown>
+  ingest_route: string
+  status: string
+  latest_run?: TriageRun | null
+}
+
+type SelectedResponse = { item: TriageItem; latestRun: TriageRun | null }
+
+type Notice = { kind: 'info' | 'error' | 'success'; text: string }
+
+const statuses = ['all', 'pending', 'awaiting_review', 'accepted', 'cancelled', 'no_action', 'error']
+const statusLabels: Record<string, string> = {
+  all: 'Todos',
+  pending: 'Pendiente',
+  awaiting_review: 'Esperando revisión',
+  accepted: 'Aceptado',
+  cancelled: 'Cancelado',
+  no_action: 'Sin acción',
+  error: 'Error',
+}
+
+function api<T>(url: string, opts?: RequestInit): Promise<T> {
+  return fetch(url, { ...opts, headers: { 'Content-Type': 'application/json', ...(opts?.headers || {}) } })
+    .then(async r => {
+      if (!r.ok) throw new Error(await r.text())
+      return r.json() as Promise<T>
+    })
+}
+
+function formatDate(value?: string | null) {
+  if (!value) return '—'
+  try { return new Intl.DateTimeFormat('es-ES', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Madrid' }).format(new Date(value)) } catch { return value }
+}
+
+function person(p?: Participant | null) {
+  return p?.name || p?.email || 'desconocido'
+}
+
+function statusLabel(status?: string | null) {
+  if (!status) return '—'
+  return statusLabels[status] || status.replace(/_/g, ' ')
+}
+
+function priorityClass(priority?: string | null) {
+  if (priority === 'urgent') return 'border-destructive/40 text-destructive bg-destructive/10'
+  if (priority === 'high') return 'border-warning/50 text-warning bg-warning/10'
+  if (priority === 'low') return 'border-border text-muted-foreground bg-muted/40'
+  return 'border-primary/30 text-primary bg-primary/10'
+}
+
+function statusClass(status?: string | null) {
+  if (status === 'awaiting_review' || status === 'pending') return 'border-warning/40 text-warning bg-warning/10'
+  if (status === 'accepted' || status === 'no_action') return 'border-success/40 text-success bg-success/10'
+  if (status === 'cancelled') return 'border-border text-muted-foreground bg-muted/40'
+  if (status === 'error') return 'border-destructive/40 text-destructive bg-destructive/10'
+  return 'border-border text-muted-foreground bg-muted/40'
+}
+
+function attachments(item?: TriageItem | null) {
+  const data = item?.metadata_json?.attachments_data
+  return Array.isArray(data) ? data as Array<{ filename?: string | null; mime_type?: string | null }> : []
+}
+
+function inlineImages(item?: TriageItem | null) {
+  const data = item?.metadata_json?.inline_images
+  return Array.isArray(data) ? data as Array<{ filename?: string | null; mime_type?: string | null }> : []
+}
+
+function Pill({ children, className }: { children: ReactNode; className?: string }) {
+  return <span className={cn('inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium', className)}>{children}</span>
+}
+
+function Section({ title, children, right }: { title: string; children: ReactNode; right?: ReactNode }) {
   return (
-    <div className="flex-1 flex flex-col overflow-hidden bg-background">
-      <div className="h-11 shrink-0 border-b border-border bg-card px-4 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2 min-w-0">
-          <div className="w-2.5 h-2.5 rounded-full bg-primary shadow-[0_0_12px_rgba(125,211,252,0.6)]" />
-          <div className="min-w-0">
-            <div className="text-sm font-semibold text-foreground leading-tight">Triaje</div>
-            <div className="text-[11px] text-muted-foreground truncate">Communication triage integrado en Melmacia Dev</div>
-          </div>
-        </div>
-        <a
-          href="/triaje/"
-          target="_blank"
-          rel="noreferrer"
-          className="text-xs rounded border border-border px-2 py-1 text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
-        >
-          Abrir aparte
-        </a>
+    <section className="rounded-xl border border-border bg-card shadow-sm overflow-hidden">
+      <div className="border-b border-border px-4 py-3 flex items-center justify-between gap-3">
+        <h3 className="text-sm font-semibold text-foreground">{title}</h3>
+        {right}
       </div>
-      <iframe
-        title="Triaje"
-        src="/triaje/"
-        className="flex-1 w-full border-0 bg-background"
-        referrerPolicy="same-origin"
-      />
+      <div className="p-4">{children}</div>
+    </section>
+  )
+}
+
+export function TriajeView() {
+  const [items, setItems] = useState<TriageItem[]>([])
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [selected, setSelected] = useState<SelectedResponse | null>(null)
+  const [status, setStatus] = useState('awaiting_review')
+  const [query, setQuery] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [detailLoading, setDetailLoading] = useState(false)
+  const [busy, setBusy] = useState<string | null>(null)
+  const [notice, setNotice] = useState<Notice | null>(null)
+  const [feedback, setFeedback] = useState('')
+
+  async function loadItems(keepSelection = true) {
+    setLoading(true)
+    try {
+      const res = await api<{ items: TriageItem[] }>(`/api/triaje/api/items?status=${encodeURIComponent(status)}`)
+      setItems(res.items)
+      if (!keepSelection || !selectedId || !res.items.some(i => i.id === selectedId)) {
+        setSelectedId(res.items[0]?.id || null)
+      }
+    } catch (e: any) {
+      setNotice({ kind: 'error', text: e.message || 'No se pudo cargar Triaje' })
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  async function loadSelected(id: string | null) {
+    if (!id) { setSelected(null); return }
+    setDetailLoading(true)
+    try {
+      setSelected(await api<SelectedResponse>(`/api/triaje/api/items/${id}`))
+    } catch (e: any) {
+      setNotice({ kind: 'error', text: e.message || 'No se pudo cargar el elemento' })
+    } finally {
+      setDetailLoading(false)
+    }
+  }
+
+  useEffect(() => { loadItems(false) }, [status])
+  useEffect(() => { loadSelected(selectedId) }, [selectedId])
+  useEffect(() => {
+    const timer = window.setInterval(() => loadItems(true), 15000)
+    return () => window.clearInterval(timer)
+  }, [status, selectedId])
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    if (!q) return items
+    return items.filter(i => `${i.subject || ''} ${person(i.sender_json)} ${i.body_text || ''}`.toLowerCase().includes(q))
+  }, [items, query])
+
+  const counts = useMemo(() => items.reduce<Record<string, number>>((acc, i) => {
+    acc[i.status] = (acc[i.status] || 0) + 1
+    return acc
+  }, {}), [items])
+
+  const item = selected?.item || null
+  const run = selected?.latestRun || item?.latest_run || null
+  const itemAttachments = attachments(item)
+  const itemImages = inlineImages(item)
+
+  async function refreshAll(message?: string) {
+    await loadItems(true)
+    await loadSelected(selectedId)
+    if (message) setNotice({ kind: 'success', text: message })
+  }
+
+  async function retriage() {
+    if (!item) return
+    setBusy('retriage')
+    try {
+      await api(`/api/triaje/api/items/${item.id}/triage`, { method: 'POST', body: JSON.stringify({ feedback: feedback.trim() || undefined }) })
+      setFeedback('')
+      await refreshAll('Re-triaje solicitado.')
+    } catch (e: any) {
+      setNotice({ kind: 'error', text: e.message || 'No se pudo re-triar' })
+    } finally { setBusy(null) }
+  }
+
+  async function review(decision: 'accepted' | 'cancelled' | 'modified') {
+    if (!run) return
+    setBusy(decision)
+    try {
+      await api(`/api/triaje/api/runs/${run.id}/reviews`, {
+        method: 'POST',
+        body: JSON.stringify({ decision, reason: decision === 'cancelled' ? feedback : undefined, newPlanText: decision === 'modified' ? feedback : undefined }),
+      })
+      setFeedback('')
+      await refreshAll(decision === 'accepted' ? 'Plan aceptado.' : decision === 'cancelled' ? 'Plan cancelado.' : 'Modificación solicitada.')
+    } catch (e: any) {
+      setNotice({ kind: 'error', text: e.message || 'No se pudo guardar la revisión' })
+    } finally { setBusy(null) }
+  }
+
+  return (
+    <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-background text-foreground">
+      <div className="shrink-0 border-b border-border bg-card px-4 py-3 flex items-center justify-between gap-4">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <div className="w-2.5 h-2.5 rounded-full bg-primary shadow-[0_0_12px_color-mix(in_oklch,var(--primary)_70%,transparent)]" />
+            <h1 className="text-base font-semibold leading-none">Triaje</h1>
+            <Pill className="border-border bg-muted/50 text-muted-foreground">{items.length} items</Pill>
+            {counts.awaiting_review ? <Pill className={statusClass('awaiting_review')}>{counts.awaiting_review} por revisar</Pill> : null}
+          </div>
+          <p className="mt-1 text-xs text-muted-foreground">Bandeja de comunicaciones integrada en Melmacia Dev</p>
+        </div>
+        <div className="flex items-center gap-2">
+          <button onClick={() => loadItems(true)} disabled={loading} className="rounded-md border border-border bg-card px-3 py-1.5 text-xs hover:bg-accent disabled:opacity-50">
+            {loading ? 'Actualizando…' : 'Actualizar'}
+          </button>
+          <a href="/triaje/" target="_blank" rel="noreferrer" className="rounded-md border border-border px-3 py-1.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground">
+            App original
+          </a>
+        </div>
+      </div>
+
+      {notice && (
+        <div className={cn('mx-4 mt-3 rounded-lg border px-3 py-2 text-sm flex items-center justify-between gap-3',
+          notice.kind === 'error' ? 'border-destructive/40 bg-destructive/10 text-destructive' : notice.kind === 'success' ? 'border-success/40 bg-success/10 text-success' : 'border-border bg-muted/40 text-foreground')}>
+          <span>{notice.text}</span>
+          <button onClick={() => setNotice(null)} className="text-xs opacity-70 hover:opacity-100">Cerrar</button>
+        </div>
+      )}
+
+      <div className="flex-1 min-h-0 grid grid-cols-[360px_minmax(0,1fr)] overflow-hidden">
+        <aside className="min-h-0 border-r border-border bg-card/60 flex flex-col">
+          <div className="p-3 border-b border-border space-y-3">
+            <input
+              value={query}
+              onChange={e => setQuery(e.target.value)}
+              placeholder="Buscar asunto, remitente o texto…"
+              className="w-full rounded-lg border border-border bg-input px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+            />
+            <div className="flex flex-wrap gap-1.5">
+              {statuses.map(s => (
+                <button
+                  key={s}
+                  onClick={() => setStatus(s)}
+                  className={cn('rounded-full border px-2 py-1 text-[11px] transition-colors', status === s ? 'border-primary bg-primary text-primary-foreground' : 'border-border text-muted-foreground hover:bg-accent hover:text-foreground')}
+                >
+                  {statusLabels[s]}{s !== 'all' && counts[s] ? ` · ${counts[s]}` : ''}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex-1 min-h-0 overflow-auto p-2 space-y-1.5">
+            {loading && filtered.length === 0 ? <div className="p-4 text-sm text-muted-foreground">Cargando…</div> : null}
+            {!loading && filtered.length === 0 ? <div className="p-4 text-sm text-muted-foreground">No hay comunicaciones con esos filtros.</div> : null}
+            {filtered.map(i => (
+              <button
+                key={i.id}
+                onClick={() => setSelectedId(i.id)}
+                className={cn('w-full text-left rounded-xl border p-3 transition-colors', selectedId === i.id ? 'border-primary bg-primary/10' : 'border-transparent hover:border-border hover:bg-accent/60')}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 font-medium text-sm text-foreground line-clamp-2">{i.subject || '(sin asunto)'}</div>
+                  <span className="text-muted-foreground shrink-0">›</span>
+                </div>
+                <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                  <span className="truncate">{person(i.sender_json)}</span>
+                  <span className="shrink-0">{formatDate(i.received_at)}</span>
+                </div>
+                <div className="mt-2 flex items-center gap-1.5 flex-wrap">
+                  <Pill className={statusClass(i.status)}>{statusLabel(i.status)}</Pill>
+                  {i.latest_run?.priority ? <Pill className={priorityClass(i.latest_run.priority)}>{i.latest_run.priority}</Pill> : null}
+                  {i.ingest_route ? <Pill className="border-border bg-muted/40 text-muted-foreground">{i.ingest_route}</Pill> : null}
+                </div>
+              </button>
+            ))}
+          </div>
+        </aside>
+
+        <main className="min-h-0 overflow-auto p-4">
+          {!item ? (
+            <div className="h-full rounded-xl border border-dashed border-border bg-card/50 flex items-center justify-center text-muted-foreground">Selecciona una comunicación</div>
+          ) : detailLoading ? (
+            <div className="text-sm text-muted-foreground">Cargando detalle…</div>
+          ) : (
+            <div className="max-w-6xl mx-auto space-y-4">
+              <div className="rounded-xl border border-border bg-card p-4 shadow-sm">
+                <div className="flex items-start justify-between gap-4">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2 mb-2">
+                      <Pill className={statusClass(item.status)}>{statusLabel(item.status)}</Pill>
+                      {run?.priority ? <Pill className={priorityClass(run.priority)}>{run.priority}</Pill> : null}
+                      {run?.confidence != null ? <Pill className="border-border bg-muted/40 text-muted-foreground">confianza {Math.round(run.confidence * 100)}%</Pill> : null}
+                    </div>
+                    <h2 className="text-xl font-semibold tracking-tight text-foreground">{item.subject || '(sin asunto)'}</h2>
+                    <p className="mt-1 text-sm text-muted-foreground">De {person(item.sender_json)} · {formatDate(item.received_at)}</p>
+                  </div>
+                  <button onClick={retriage} disabled={!!busy} className="rounded-md border border-border px-3 py-2 text-xs hover:bg-accent disabled:opacity-50">
+                    {busy === 'retriage' ? 'Re-triando…' : 'Re-triar'}
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_420px] gap-4">
+                <div className="space-y-4">
+                  <Section title="Mensaje">
+                    <pre className="whitespace-pre-wrap break-words text-sm leading-6 font-sans text-foreground max-h-[460px] overflow-auto rounded-lg bg-muted/30 border border-border p-4">{item.body_text || 'Sin texto'}</pre>
+                    {(itemAttachments.length > 0 || itemImages.length > 0) && (
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        {itemImages.map((img, idx) => (
+                          <a key={`img-${idx}`} className="rounded border border-border px-2 py-1 text-xs text-primary hover:bg-accent" href={`/api/triaje/api/items/${item.id}/images/${idx}/${encodeURIComponent(img.filename || `image-${idx}`)}`} target="_blank" rel="noreferrer">Imagen {idx + 1}</a>
+                        ))}
+                        {itemAttachments.map((att, idx) => (
+                          <a key={`att-${idx}`} className="rounded border border-border px-2 py-1 text-xs text-primary hover:bg-accent" href={`/api/triaje/api/items/${item.id}/attachments/${idx}/${encodeURIComponent(att.filename || `attachment-${idx}`)}`} target="_blank" rel="noreferrer">{att.filename || `Adjunto ${idx + 1}`}</a>
+                        ))}
+                      </div>
+                    )}
+                  </Section>
+
+                  {run?.plan_json ? (
+                    <Section title={run.plan_json.title || 'Plan propuesto'} right={run.completed_at ? <span className="text-xs text-muted-foreground">{formatDate(run.completed_at)}</span> : null}>
+                      {run.summary ? <p className="mb-4 text-sm leading-6 text-foreground">{run.summary}</p> : null}
+                      <div className="space-y-2">
+                        {(run.plan_json.steps || []).map(step => (
+                          <div key={step.order} className="rounded-lg border border-border bg-muted/20 p-3 flex gap-3">
+                            <div className="w-7 h-7 rounded-full bg-primary/10 text-primary flex items-center justify-center text-xs font-semibold shrink-0">{step.order}</div>
+                            <div className="text-sm text-foreground leading-5">{step.action}</div>
+                          </div>
+                        ))}
+                        {!(run.plan_json.steps || []).length ? <p className="text-sm text-muted-foreground">No hay pasos propuestos.</p> : null}
+                      </div>
+                    </Section>
+                  ) : run?.error_message ? (
+                    <Section title="Error de triaje"><p className="text-sm text-destructive">{run.error_message}</p></Section>
+                  ) : null}
+                </div>
+
+                <div className="space-y-4">
+                  <Section title="Revisión">
+                    <textarea
+                      value={feedback}
+                      onChange={e => setFeedback(e.target.value)}
+                      placeholder="Feedback para modificar el plan o motivo de cancelación…"
+                      className="w-full min-h-24 rounded-lg border border-border bg-input p-3 text-sm outline-none focus:ring-2 focus:ring-ring"
+                    />
+                    <div className="mt-3 grid grid-cols-3 gap-2">
+                      <button onClick={() => review('accepted')} disabled={!run || !!busy} className="rounded-md bg-success text-white px-3 py-2 text-xs font-medium disabled:opacity-50">{busy === 'accepted' ? '…' : 'Aceptar'}</button>
+                      <button onClick={() => review('modified')} disabled={!run || !!busy} className="rounded-md border border-border px-3 py-2 text-xs hover:bg-accent disabled:opacity-50">Modificar</button>
+                      <button onClick={() => review('cancelled')} disabled={!run || !!busy} className="rounded-md bg-destructive text-destructive-foreground px-3 py-2 text-xs font-medium disabled:opacity-50">Cancelar</button>
+                    </div>
+                  </Section>
+
+                  <Section title="Evidencia">
+                    <div className="space-y-3 text-sm">
+                      <div>
+                        <h4 className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Evidencias</h4>
+                        {(run?.evidence_json || []).length ? <ul className="list-disc pl-5 space-y-1 text-foreground">{run!.evidence_json!.map((e, i) => <li key={i}>{e}</li>)}</ul> : <p className="text-muted-foreground">Sin evidencia registrada.</p>}
+                      </div>
+                      <div>
+                        <h4 className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Supuestos</h4>
+                        {(run?.assumptions_json || []).length ? <ul className="list-disc pl-5 space-y-1 text-foreground">{run!.assumptions_json!.map((e, i) => <li key={i}>{e}</li>)}</ul> : <p className="text-muted-foreground">Sin supuestos.</p>}
+                      </div>
+                      {(run?.needs_human_input_json || []).length ? (
+                        <div className="rounded-lg border border-warning/40 bg-warning/10 p-3 text-warning">
+                          <h4 className="mb-1 text-xs font-semibold uppercase tracking-wide">Necesita input humano</h4>
+                          <ul className="list-disc pl-5 space-y-1">{run!.needs_human_input_json!.map((e, i) => <li key={i}>{e}</li>)}</ul>
+                        </div>
+                      ) : null}
+                    </div>
+                  </Section>
+
+                  {(run?.notion_actions_json || []).length ? (
+                    <Section title="Acciones Notion">
+                      <div className="space-y-3">
+                        {run!.notion_actions_json!.map((action, idx) => {
+                          const missing = action.missing_fields_json || action.missing_fields || []
+                          const props = action.properties_json || action.properties || {}
+                          return (
+                            <div key={action.id || idx} className="rounded-lg border border-border bg-muted/20 p-3">
+                              <div className="flex items-center justify-between gap-2 mb-1">
+                                <Pill className={statusClass(action.status || (missing.length ? 'error' : 'pending'))}>{action.status || (missing.length ? 'blocked' : 'proposed')}</Pill>
+                                <span className="text-[11px] text-muted-foreground">{(action.action_type || action.type || 'notion').replace(/_/g, ' ')}</span>
+                              </div>
+                              <p className="text-sm text-foreground leading-5">{action.summary || 'Acción Notion'}</p>
+                              {action.target_url ? <a className="mt-2 inline-block text-xs text-primary hover:underline" href={action.target_url} target="_blank" rel="noreferrer">Abrir en Notion</a> : null}
+                              {missing.length ? <p className="mt-2 text-xs text-warning">Faltan: {missing.join(', ')}</p> : null}
+                              {Object.keys(props).length ? <details className="mt-2"><summary className="cursor-pointer text-xs text-muted-foreground">Ver propiedades</summary><pre className="mt-2 max-h-44 overflow-auto rounded bg-background border border-border p-2 text-[11px] text-muted-foreground">{JSON.stringify(props, null, 2)}</pre></details> : null}
+                            </div>
+                          )
+                        })}
+                      </div>
+                    </Section>
+                  ) : null}
+                </div>
+              </div>
+            </div>
+          )}
+        </main>
+      </div>
     </div>
   )
 }

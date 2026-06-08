@@ -149,11 +149,11 @@ func getenvWithFile(key string, file map[string]string) string {
 	return strings.TrimSpace(file[key])
 }
 
-func newTriageProxy() (http.Handler, error) {
+func newTriageProxy(prefix string) (http.Handler, error) {
 	env := readSimpleEnvFile("/home/alberto/workspaces/communication-triage-20260507-172047/.env")
 	targetRaw := getenvWithFile("GUPPI_TRIAGE_URL", env)
 	if targetRaw == "" {
-		targetRaw = "http://100.103.95.64:8787"
+		targetRaw = "http://127.0.0.1:8787"
 	}
 	target, err := url.Parse(targetRaw)
 	if err != nil {
@@ -165,7 +165,7 @@ func newTriageProxy() (http.Handler, error) {
 	origDirector := proxy.Director
 	proxy.Director = func(req *http.Request) {
 		origDirector(req)
-		trimmed := strings.TrimPrefix(req.URL.Path, "/triaje")
+		trimmed := strings.TrimPrefix(req.URL.Path, prefix)
 		if trimmed == "" {
 			trimmed = "/"
 		}
@@ -527,6 +527,14 @@ func Run(ctx context.Context, opts *Options) error {
 		r.Group(func(r chi.Router) {
 			if opts.AuthEnabled {
 				r.Use(auth.Middleware(opts.SessionMgr))
+			}
+
+			// Native Triaje API proxy for GUPPI-integrated views.
+			if triageAPIProxy, err := newTriageProxy("/api/triaje"); err == nil {
+				r.Handle("/triaje", triageAPIProxy)
+				r.Handle("/triaje/*", triageAPIProxy)
+			} else {
+				logger.WithError(err).Warn("triaje API proxy disabled")
 			}
 
 			// Hermes Copilot — asks the melmacia-dev profile to take control through a headless backend call.
@@ -1709,8 +1717,8 @@ Tus objetivos:
 		r.Get("/ws/peer-pty", opts.PTYRelay.HandlePeerPTY)
 	}
 
-	// Triaje section proxy. Keep the Basic Auth credentials server-side and expose it under GUPPI auth.
-	if triageProxy, err := newTriageProxy(); err == nil {
+	// Triaje proxies. Keep the Basic Auth credentials server-side and expose them under GUPPI auth.
+	if triageProxy, err := newTriageProxy("/triaje"); err == nil {
 		if opts.AuthEnabled {
 			authMw := auth.Middleware(opts.SessionMgr)
 			r.With(authMw).Handle("/triaje", triageProxy)
@@ -1722,7 +1730,6 @@ Tus objetivos:
 	} else {
 		logger.WithError(err).Warn("triaje proxy disabled")
 	}
-
 	// Serve embedded frontend
 	sub, err := fs.Sub(frontendFS, "dist")
 	if err != nil {
