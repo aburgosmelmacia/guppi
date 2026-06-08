@@ -142,18 +142,45 @@ function Section({ title, children, right }: { title: string; children: ReactNod
   )
 }
 
+function textValue(value: unknown) {
+  return value === null || value === undefined ? '' : String(value)
+}
+
 function EditableNotionAction({ action, onSaved }: { action: NotionAction; onSaved: () => Promise<void> }) {
   const props = action.properties_json || action.properties || {}
   const missing = action.missing_fields_json || action.missing_fields || []
+  const actionType = action.action_type || action.type || 'notion'
+  const isTaskAction = actionType === 'create_task' || actionType === 'update_task'
+  const executed = action.status === 'executed'
   const [summary, setSummary] = useState(action.summary || '')
+  const [form, setForm] = useState(() => ({
+    nombre: textValue(props.nombre),
+    descripcion: textValue(props.descripcion || props.description),
+    contenido_extraido: textValue(props.contenido_extraido || props.extracted_content),
+    plan: textValue(props.plan ? JSON.stringify(props.plan, null, 2) : ''),
+    urgencia: textValue(props.urgencia || 'Media'),
+    dificultad: textValue(props.dificultad || 'Media'),
+    estimacion_horas: textValue(props.estimacion_horas || props.estimacion || ''),
+    fecha_limite: textValue(props.fecha_limite || ''),
+  }))
   const [propertiesText, setPropertiesText] = useState(JSON.stringify(props, null, 2))
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const executed = action.status === 'executed'
 
   useEffect(() => {
+    const nextProps = action.properties_json || action.properties || {}
     setSummary(action.summary || '')
-    setPropertiesText(JSON.stringify(action.properties_json || action.properties || {}, null, 2))
+    setForm({
+      nombre: textValue(nextProps.nombre),
+      descripcion: textValue(nextProps.descripcion || nextProps.description),
+      contenido_extraido: textValue(nextProps.contenido_extraido || nextProps.extracted_content),
+      plan: textValue(nextProps.plan ? JSON.stringify(nextProps.plan, null, 2) : ''),
+      urgencia: textValue(nextProps.urgencia || 'Media'),
+      dificultad: textValue(nextProps.dificultad || 'Media'),
+      estimacion_horas: textValue(nextProps.estimacion_horas || nextProps.estimacion || ''),
+      fecha_limite: textValue(nextProps.fecha_limite || ''),
+    })
+    setPropertiesText(JSON.stringify(nextProps, null, 2))
     setError(null)
   }, [action.id, action.summary, action.status])
 
@@ -162,52 +189,68 @@ function EditableNotionAction({ action, onSaved }: { action: NotionAction; onSav
     setSaving(true)
     setError(null)
     try {
-      let properties: Record<string, unknown> = {}
-      if (propertiesText.trim()) properties = JSON.parse(propertiesText)
+      let properties: Record<string, unknown>
+      if (isTaskAction) {
+        let parsedPlan: unknown = undefined
+        if (form.plan.trim()) parsedPlan = JSON.parse(form.plan)
+        properties = {
+          ...props,
+          nombre: form.nombre,
+          descripcion: form.descripcion,
+          contenido_extraido: form.contenido_extraido,
+          plan: parsedPlan,
+          urgencia: form.urgencia,
+          dificultad: form.dificultad,
+          estimacion_horas: form.estimacion_horas ? Number(form.estimacion_horas) : undefined,
+          fecha_limite: form.fecha_limite || undefined,
+        }
+      } else {
+        properties = propertiesText.trim() ? JSON.parse(propertiesText) : {}
+      }
       await api(`/api/triaje/api/notion-actions/${action.id}`, {
         method: 'PATCH',
         body: JSON.stringify({ summary, properties, missingFields: [] }),
       })
       await onSaved()
     } catch (e: any) {
-      setError(e instanceof SyntaxError ? 'El JSON de propiedades no es válido.' : (e.message || 'No se pudo guardar la acción'))
+      setError(e instanceof SyntaxError ? 'El plan o JSON no es válido.' : (e.message || 'No se pudo guardar la acción'))
     } finally {
       setSaving(false)
     }
   }
 
+  const inputClass = 'mt-1 w-full rounded-md border border-border bg-input p-2 text-sm text-foreground outline-none focus:ring-2 focus:ring-ring disabled:opacity-60'
+
   return (
     <div className="rounded-lg border border-border bg-muted/20 p-3 space-y-3">
       <div className="flex items-center justify-between gap-2">
         <Pill className={statusClass(action.status || (missing.length ? 'error' : 'pending'))}>{action.status || (missing.length ? 'blocked' : 'proposed')}</Pill>
-        <span className="text-[11px] text-muted-foreground">{(action.action_type || action.type || 'notion').replace(/_/g, ' ')}</span>
+        <span className="text-[11px] text-muted-foreground">{actionType.replace(/_/g, ' ')}</span>
       </div>
-      <label className="block text-xs font-medium text-muted-foreground">
-        Resumen / tarea propuesta
-        <textarea
-          value={summary}
-          disabled={executed}
-          onChange={e => setSummary(e.target.value)}
-          className="mt-1 w-full min-h-16 rounded-md border border-border bg-input p-2 text-sm text-foreground outline-none focus:ring-2 focus:ring-ring disabled:opacity-60"
-        />
-      </label>
-      <label className="block text-xs font-medium text-muted-foreground">
-        Propiedades Notion
-        <textarea
-          value={propertiesText}
-          disabled={executed}
-          onChange={e => setPropertiesText(e.target.value)}
-          className="mt-1 w-full min-h-48 font-mono rounded-md border border-border bg-input p-2 text-xs text-foreground outline-none focus:ring-2 focus:ring-ring disabled:opacity-60"
-        />
-      </label>
+      {isTaskAction ? (
+        <div className="space-y-3">
+          <label className="block text-xs font-medium text-muted-foreground">Nombre de la tarea<input value={form.nombre} disabled={executed} onChange={e => setForm({ ...form, nombre: e.target.value })} className={inputClass} /></label>
+          <label className="block text-xs font-medium text-muted-foreground">Resumen de la acción<textarea value={summary} disabled={executed} onChange={e => setSummary(e.target.value)} className={`${inputClass} min-h-16`} /></label>
+          <label className="block text-xs font-medium text-muted-foreground">Descripción<textarea value={form.descripcion} disabled={executed} onChange={e => setForm({ ...form, descripcion: e.target.value })} className={`${inputClass} min-h-24`} /></label>
+          <label className="block text-xs font-medium text-muted-foreground">Contenido extraído<textarea value={form.contenido_extraido} disabled={executed} onChange={e => setForm({ ...form, contenido_extraido: e.target.value })} className={`${inputClass} min-h-24`} /></label>
+          <label className="block text-xs font-medium text-muted-foreground">Plan<textarea value={form.plan} disabled={executed} onChange={e => setForm({ ...form, plan: e.target.value })} className={`${inputClass} min-h-32 font-mono text-xs`} /></label>
+          <div className="grid grid-cols-2 gap-2">
+            <label className="block text-xs font-medium text-muted-foreground">Urgencia<select value={form.urgencia} disabled={executed} onChange={e => setForm({ ...form, urgencia: e.target.value })} className={inputClass}><option>Alta</option><option>Media</option><option>Baja</option></select></label>
+            <label className="block text-xs font-medium text-muted-foreground">Dificultad<select value={form.dificultad} disabled={executed} onChange={e => setForm({ ...form, dificultad: e.target.value })} className={inputClass}><option>Alta</option><option>Media</option><option>Baja</option></select></label>
+            <label className="block text-xs font-medium text-muted-foreground">Estimación horas<input type="number" min="0" step="0.25" value={form.estimacion_horas} disabled={executed} onChange={e => setForm({ ...form, estimacion_horas: e.target.value })} className={inputClass} /></label>
+            <label className="block text-xs font-medium text-muted-foreground">Fecha límite<input type="date" value={form.fecha_limite} disabled={executed} onChange={e => setForm({ ...form, fecha_limite: e.target.value })} className={inputClass} /></label>
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-3">
+          <label className="block text-xs font-medium text-muted-foreground">Resumen<textarea value={summary} disabled={executed} onChange={e => setSummary(e.target.value)} className={`${inputClass} min-h-16`} /></label>
+          <label className="block text-xs font-medium text-muted-foreground">Propiedades avanzadas<textarea value={propertiesText} disabled={executed} onChange={e => setPropertiesText(e.target.value)} className={`${inputClass} min-h-48 font-mono text-xs`} /></label>
+        </div>
+      )}
       {action.target_url ? <a className="inline-block text-xs text-primary hover:underline" href={action.target_url} target="_blank" rel="noreferrer">Abrir en Notion</a> : null}
       {missing.length ? <p className="text-xs text-warning">Faltan: {missing.join(', ')}</p> : null}
       {error ? <p className="text-xs text-destructive">{error}</p> : null}
-      <button
-        onClick={save}
-        disabled={!action.id || executed || saving}
-        className="rounded-md border border-border px-3 py-1.5 text-xs hover:bg-accent disabled:opacity-50"
-      >
+      <button onClick={save} disabled={!action.id || executed || saving} className="rounded-md border border-border px-3 py-1.5 text-xs hover:bg-accent disabled:opacity-50">
         {executed ? 'Ya ejecutada' : saving ? 'Guardando…' : 'Guardar cambios'}
       </button>
     </div>
