@@ -106,7 +106,24 @@ function attachments(item?: TriageItem | null) {
 
 function inlineImages(item?: TriageItem | null) {
   const data = item?.metadata_json?.inline_images
-  return Array.isArray(data) ? data as Array<{ filename?: string | null; mime_type?: string | null }> : []
+  return Array.isArray(data) ? data as Array<{ filename?: string | null; mime_type?: string | null; data_url?: string | null }> : []
+}
+
+function cidList(html?: string | null) {
+  return [...new Set(html?.match(/cid:[^"'\s>]+/gi) || [])]
+}
+
+function htmlDoc(html: string): string {
+  const styles = typeof window !== 'undefined' ? getComputedStyle(document.documentElement) : null
+  const bg = styles?.getPropertyValue('--card').trim() || '#ffffff'
+  const fg = styles?.getPropertyValue('--foreground').trim() || '#1f2937'
+  const border = styles?.getPropertyValue('--border').trim() || '#d1d5db'
+  const primary = styles?.getPropertyValue('--primary').trim() || '#2563eb'
+  const muted = styles?.getPropertyValue('--muted-foreground').trim() || '#6b7280'
+  return `<!doctype html><html><head><base target="_blank"><style>
+    :root{color-scheme:light dark}html,body{margin:0;padding:0;background:${bg}!important;color:${fg}!important;font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-size:14px;line-height:1.5}
+    body{padding:16px}body *{max-width:100%;color:inherit!important;border-color:${border}!important}a{color:${primary}!important}img{max-width:100%!important;height:auto!important;border-radius:8px}blockquote{border-left:3px solid ${border}!important;margin-left:0;padding-left:12px;color:${muted}!important}table{max-width:100%!important;border-collapse:collapse}td,th{padding:4px;border-color:${border}!important}hr{border:0;border-top:1px solid ${border}}
+  </style></head><body>${html}</body></html>`
 }
 
 function Pill({ children, className }: { children: ReactNode; className?: string }) {
@@ -122,6 +139,78 @@ function Section({ title, children, right }: { title: string; children: ReactNod
       </div>
       <div className="p-4">{children}</div>
     </section>
+  )
+}
+
+function EditableNotionAction({ action, onSaved }: { action: NotionAction; onSaved: () => Promise<void> }) {
+  const props = action.properties_json || action.properties || {}
+  const missing = action.missing_fields_json || action.missing_fields || []
+  const [summary, setSummary] = useState(action.summary || '')
+  const [propertiesText, setPropertiesText] = useState(JSON.stringify(props, null, 2))
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const executed = action.status === 'executed'
+
+  useEffect(() => {
+    setSummary(action.summary || '')
+    setPropertiesText(JSON.stringify(action.properties_json || action.properties || {}, null, 2))
+    setError(null)
+  }, [action.id, action.summary, action.status])
+
+  async function save() {
+    if (!action.id || executed) return
+    setSaving(true)
+    setError(null)
+    try {
+      let properties: Record<string, unknown> = {}
+      if (propertiesText.trim()) properties = JSON.parse(propertiesText)
+      await api(`/api/triaje/api/notion-actions/${action.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ summary, properties, missingFields: [] }),
+      })
+      await onSaved()
+    } catch (e: any) {
+      setError(e instanceof SyntaxError ? 'El JSON de propiedades no es válido.' : (e.message || 'No se pudo guardar la acción'))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="rounded-lg border border-border bg-muted/20 p-3 space-y-3">
+      <div className="flex items-center justify-between gap-2">
+        <Pill className={statusClass(action.status || (missing.length ? 'error' : 'pending'))}>{action.status || (missing.length ? 'blocked' : 'proposed')}</Pill>
+        <span className="text-[11px] text-muted-foreground">{(action.action_type || action.type || 'notion').replace(/_/g, ' ')}</span>
+      </div>
+      <label className="block text-xs font-medium text-muted-foreground">
+        Resumen / tarea propuesta
+        <textarea
+          value={summary}
+          disabled={executed}
+          onChange={e => setSummary(e.target.value)}
+          className="mt-1 w-full min-h-16 rounded-md border border-border bg-input p-2 text-sm text-foreground outline-none focus:ring-2 focus:ring-ring disabled:opacity-60"
+        />
+      </label>
+      <label className="block text-xs font-medium text-muted-foreground">
+        Propiedades Notion
+        <textarea
+          value={propertiesText}
+          disabled={executed}
+          onChange={e => setPropertiesText(e.target.value)}
+          className="mt-1 w-full min-h-48 font-mono rounded-md border border-border bg-input p-2 text-xs text-foreground outline-none focus:ring-2 focus:ring-ring disabled:opacity-60"
+        />
+      </label>
+      {action.target_url ? <a className="inline-block text-xs text-primary hover:underline" href={action.target_url} target="_blank" rel="noreferrer">Abrir en Notion</a> : null}
+      {missing.length ? <p className="text-xs text-warning">Faltan: {missing.join(', ')}</p> : null}
+      {error ? <p className="text-xs text-destructive">{error}</p> : null}
+      <button
+        onClick={save}
+        disabled={!action.id || executed || saving}
+        className="rounded-md border border-border px-3 py-1.5 text-xs hover:bg-accent disabled:opacity-50"
+      >
+        {executed ? 'Ya ejecutada' : saving ? 'Guardando…' : 'Guardar cambios'}
+      </button>
+    </div>
   )
 }
 
@@ -222,26 +311,6 @@ export function TriajeView() {
 
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-background text-foreground">
-      <div className="shrink-0 border-b border-border bg-card px-4 py-3 flex items-center justify-between gap-4">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <div className="w-2.5 h-2.5 rounded-full bg-primary shadow-[0_0_12px_color-mix(in_oklch,var(--primary)_70%,transparent)]" />
-            <h1 className="text-base font-semibold leading-none">Triaje</h1>
-            <Pill className="border-border bg-muted/50 text-muted-foreground">{items.length} items</Pill>
-            {counts.awaiting_review ? <Pill className={statusClass('awaiting_review')}>{counts.awaiting_review} por revisar</Pill> : null}
-          </div>
-          <p className="mt-1 text-xs text-muted-foreground">Bandeja de comunicaciones integrada en Melmacia Dev</p>
-        </div>
-        <div className="flex items-center gap-2">
-          <button onClick={() => loadItems(true)} disabled={loading} className="rounded-md border border-border bg-card px-3 py-1.5 text-xs hover:bg-accent disabled:opacity-50">
-            {loading ? 'Actualizando…' : 'Actualizar'}
-          </button>
-          <a href="/triaje/" target="_blank" rel="noreferrer" className="rounded-md border border-border px-3 py-1.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground">
-            App original
-          </a>
-        </div>
-      </div>
-
       {notice && (
         <div className={cn('mx-4 mt-3 rounded-lg border px-3 py-2 text-sm flex items-center justify-between gap-3',
           notice.kind === 'error' ? 'border-destructive/40 bg-destructive/10 text-destructive' : notice.kind === 'success' ? 'border-success/40 bg-success/10 text-success' : 'border-border bg-muted/40 text-foreground')}>
@@ -253,6 +322,15 @@ export function TriajeView() {
       <div className="flex-1 min-h-0 grid grid-cols-[360px_minmax(0,1fr)] overflow-hidden">
         <aside className="min-h-0 border-r border-border bg-card/60 flex flex-col">
           <div className="p-3 border-b border-border space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-sm font-semibold text-foreground">Triaje</div>
+                <div className="text-[11px] text-muted-foreground">{items.length} items{counts.awaiting_review ? ` · ${counts.awaiting_review} por revisar` : ''}</div>
+              </div>
+              <button onClick={() => loadItems(true)} disabled={loading} className="rounded-md border border-border bg-card px-2 py-1 text-[11px] hover:bg-accent disabled:opacity-50">
+                {loading ? '…' : 'Actualizar'}
+              </button>
+            </div>
             <input
               value={query}
               onChange={e => setQuery(e.target.value)}
@@ -326,10 +404,28 @@ export function TriajeView() {
               <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_420px] gap-4">
                 <div className="space-y-4">
                   <Section title="Mensaje">
-                    <pre className="whitespace-pre-wrap break-words text-sm leading-6 font-sans text-foreground max-h-[460px] overflow-auto rounded-lg bg-muted/30 border border-border p-4">{item.body_text || 'Sin texto'}</pre>
+                    {cidList(item.body_html).length > 0 && itemImages.length === 0 ? (
+                      <div className="mb-3 rounded-lg border border-warning/40 bg-warning/10 p-3 text-xs text-warning">
+                        Este correo referencia imágenes inline, pero no se guardó su contenido. Reenvíalo de nuevo si necesitas verlas.
+                      </div>
+                    ) : null}
+                    {item.body_html ? (
+                      <iframe
+                        title="Correo HTML"
+                        sandbox="allow-popups allow-popups-to-escape-sandbox"
+                        srcDoc={htmlDoc(item.body_html)}
+                        className="w-full min-h-[520px] rounded-lg border border-border bg-card"
+                      />
+                    ) : (
+                      <pre className="whitespace-pre-wrap break-words text-sm leading-6 font-sans text-foreground max-h-[520px] overflow-auto rounded-lg bg-muted/30 border border-border p-4">{item.body_text || 'Sin texto'}</pre>
+                    )}
                     {(itemAttachments.length > 0 || itemImages.length > 0) && (
                       <div className="mt-3 flex flex-wrap gap-2">
-                        {itemImages.map((img, idx) => (
+                        {itemImages.map((img, idx) => img.data_url ? (
+                          <a key={`img-${idx}`} href={img.data_url} target="_blank" rel="noreferrer" className="block rounded-lg border border-border bg-muted/20 p-1 hover:bg-accent">
+                            <img src={img.data_url} alt={img.filename || `Imagen ${idx + 1}`} className="h-24 w-32 object-contain rounded" />
+                          </a>
+                        ) : (
                           <a key={`img-${idx}`} className="rounded border border-border px-2 py-1 text-xs text-primary hover:bg-accent" href={`/api/triaje/api/items/${item.id}/images/${idx}/${encodeURIComponent(img.filename || `image-${idx}`)}`} target="_blank" rel="noreferrer">Imagen {idx + 1}</a>
                         ))}
                         {itemAttachments.map((att, idx) => (
@@ -394,22 +490,13 @@ export function TriajeView() {
                   {(run?.notion_actions_json || []).length ? (
                     <Section title="Acciones Notion">
                       <div className="space-y-3">
-                        {run!.notion_actions_json!.map((action, idx) => {
-                          const missing = action.missing_fields_json || action.missing_fields || []
-                          const props = action.properties_json || action.properties || {}
-                          return (
-                            <div key={action.id || idx} className="rounded-lg border border-border bg-muted/20 p-3">
-                              <div className="flex items-center justify-between gap-2 mb-1">
-                                <Pill className={statusClass(action.status || (missing.length ? 'error' : 'pending'))}>{action.status || (missing.length ? 'blocked' : 'proposed')}</Pill>
-                                <span className="text-[11px] text-muted-foreground">{(action.action_type || action.type || 'notion').replace(/_/g, ' ')}</span>
-                              </div>
-                              <p className="text-sm text-foreground leading-5">{action.summary || 'Acción Notion'}</p>
-                              {action.target_url ? <a className="mt-2 inline-block text-xs text-primary hover:underline" href={action.target_url} target="_blank" rel="noreferrer">Abrir en Notion</a> : null}
-                              {missing.length ? <p className="mt-2 text-xs text-warning">Faltan: {missing.join(', ')}</p> : null}
-                              {Object.keys(props).length ? <details className="mt-2"><summary className="cursor-pointer text-xs text-muted-foreground">Ver propiedades</summary><pre className="mt-2 max-h-44 overflow-auto rounded bg-background border border-border p-2 text-[11px] text-muted-foreground">{JSON.stringify(props, null, 2)}</pre></details> : null}
-                            </div>
-                          )
-                        })}
+                        {run!.notion_actions_json!.map((action, idx) => (
+                          <EditableNotionAction
+                            key={action.id || idx}
+                            action={action}
+                            onSaved={() => refreshAll('Acción Notion guardada.')}
+                          />
+                        ))}
                       </div>
                     </Section>
                   ) : null}
