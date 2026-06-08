@@ -51,7 +51,7 @@ type SelectedResponse = { item: TriageItem; latestRun: TriageRun | null }
 
 type Notice = { kind: 'info' | 'error' | 'success'; text: string }
 
-const statuses = ['all', 'pending', 'awaiting_review', 'accepted', 'cancelled', 'no_action', 'error']
+const statuses = ['pending_review', 'pending', 'awaiting_review', 'accepted', 'cancelled', 'no_action', 'error']
 const responsibleOptions = [
   { id: '8acc5918-3e63-400c-8925-70f8f2753aa4', name: 'Alberto Burgos' },
   { id: '8d33881f-cff1-4eb5-b9fb-0e465df64720', name: 'Andrés Novella' },
@@ -60,6 +60,7 @@ const responsibleOptions = [
 ]
 const statusLabels: Record<string, string> = {
   all: 'Todos',
+  pending_review: 'Revisión pendiente',
   pending: 'Pendiente',
   awaiting_review: 'Esperando revisión',
   accepted: 'Aceptado',
@@ -98,7 +99,7 @@ function priorityClass(priority?: string | null) {
 }
 
 function statusClass(status?: string | null) {
-  if (status === 'awaiting_review' || status === 'pending') return 'border-warning/40 text-warning bg-warning/10'
+  if (status === 'awaiting_review' || status === 'pending' || status === 'pending_review') return 'border-warning/40 text-warning bg-warning/10'
   if (status === 'accepted' || status === 'no_action') return 'border-success/40 text-success bg-success/10'
   if (status === 'cancelled') return 'border-border text-muted-foreground bg-muted/40'
   if (status === 'error') return 'border-destructive/40 text-destructive bg-destructive/10'
@@ -337,7 +338,7 @@ export function TriajeView() {
   const [items, setItems] = useState<TriageItem[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [selected, setSelected] = useState<SelectedResponse | null>(null)
-  const [status, setStatus] = useState('awaiting_review')
+  const [selectedStatuses, setSelectedStatuses] = useState<Set<string>>(() => new Set(['pending_review', 'awaiting_review']))
   const [query, setQuery] = useState('')
   const [loading, setLoading] = useState(true)
   const [detailLoading, setDetailLoading] = useState(false)
@@ -348,7 +349,8 @@ export function TriajeView() {
   async function loadItems(keepSelection = true) {
     setLoading(true)
     try {
-      const res = await api<{ items: TriageItem[] }>(`/api/triaje/api/items?status=${encodeURIComponent(status)}`)
+      const statusParam = selectedStatuses.size ? [...selectedStatuses].join(',') : 'all'
+      const res = await api<{ items: TriageItem[] }>(`/api/triaje/api/items?status=${encodeURIComponent(statusParam)}`)
       setItems(res.items)
       if (!keepSelection || !selectedId || !res.items.some(i => i.id === selectedId)) {
         setSelectedId(res.items[0]?.id || null)
@@ -372,12 +374,12 @@ export function TriajeView() {
     }
   }
 
-  useEffect(() => { loadItems(false) }, [status])
+  useEffect(() => { loadItems(false) }, [selectedStatuses])
   useEffect(() => { loadSelected(selectedId) }, [selectedId])
   useEffect(() => {
     const timer = window.setInterval(() => loadItems(true), 15000)
     return () => window.clearInterval(timer)
-  }, [status, selectedId])
+  }, [selectedStatuses, selectedId])
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -422,6 +424,9 @@ export function TriajeView() {
         body: JSON.stringify({ decision, reason: decision === 'cancelled' ? feedback : undefined, newPlanText: decision === 'modified' ? feedback : undefined }),
       })
       setFeedback('')
+      if (decision === 'modified') {
+        setSelectedStatuses(prev => new Set([...prev, 'pending_review']))
+      }
       await refreshAll(decision === 'accepted' ? 'Plan aceptado.' : decision === 'cancelled' ? 'Plan cancelado.' : 'Modificación solicitada.')
     } catch (e: any) {
       setNotice({ kind: 'error', text: e.message || 'No se pudo guardar la revisión' })
@@ -457,15 +462,28 @@ export function TriajeView() {
               className="w-full rounded-lg border border-border bg-input px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
             />
             <div className="flex flex-wrap gap-1.5">
-              {statuses.map(s => (
-                <button
-                  key={s}
-                  onClick={() => setStatus(s)}
-                  className={cn('rounded-full border px-2 py-1 text-[11px] transition-colors', status === s ? 'border-primary bg-primary text-primary-foreground' : 'border-border text-muted-foreground hover:bg-accent hover:text-foreground')}
-                >
-                  {statusLabels[s]}{s !== 'all' && counts[s] ? ` · ${counts[s]}` : ''}
-                </button>
-              ))}
+              <button
+                onClick={() => setSelectedStatuses(new Set())}
+                className={cn('rounded-full border px-2 py-1 text-[11px] transition-colors', selectedStatuses.size === 0 ? 'border-primary bg-primary text-primary-foreground' : 'border-border text-muted-foreground hover:bg-accent hover:text-foreground')}
+              >
+                Todos
+              </button>
+              {statuses.map(s => {
+                const active = selectedStatuses.has(s)
+                return (
+                  <button
+                    key={s}
+                    onClick={() => setSelectedStatuses(prev => {
+                      const next = new Set(prev)
+                      next.has(s) ? next.delete(s) : next.add(s)
+                      return next
+                    })}
+                    className={cn('rounded-full border px-2 py-1 text-[11px] transition-colors', active ? 'border-primary bg-primary text-primary-foreground' : 'border-border text-muted-foreground hover:bg-accent hover:text-foreground')}
+                  >
+                    {statusLabels[s]}{counts[s] ? ` · ${counts[s]}` : ''}
+                  </button>
+                )
+              })}
             </div>
           </div>
 
