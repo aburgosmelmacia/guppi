@@ -63,6 +63,11 @@ function daysBetween(a: string, b: string): number {
   return Math.round((db.getTime() - da.getTime()) / 86400000)
 }
 
+function formatHours(hours: number): string {
+  if (!hours) return '0'
+  return Number.isInteger(hours) ? String(hours) : hours.toFixed(2).replace(/0+$/, '').replace(/\.$/, '')
+}
+
 function dayLabel(dateStr: string): string {
   const today = todayStr()
   if (dateStr === today) return 'Hoy'
@@ -184,6 +189,9 @@ export function NotionTasks() {
       const perDayDifficulty = spanDays > 1 && task.difficultyVal > 0
         ? Math.ceil(task.difficultyVal / spanDays)
         : task.difficultyVal
+      const perDayEstimatedHours = spanDays > 1 && task.estimatedHours > 0
+        ? task.estimatedHours / spanDays
+        : task.estimatedHours
 
       for (let d = 0; d < spanDays; d++) {
         const date = addDays(start, d)
@@ -199,8 +207,8 @@ export function NotionTasks() {
         if (!seen.get(date)) seen.set(date, new Set())
         if (!seen.get(date)!.has(task.id)) {
           seen.get(date)!.add(task.id)
-          // Clone with per-day difficulty for multi-day tasks
-          group.tasks.push(spanDays > 1 ? { ...task, difficultyVal: perDayDifficulty } : task)
+          // Clone with per-day difficulty and estimated hours for multi-day tasks
+          group.tasks.push(spanDays > 1 ? { ...task, difficultyVal: perDayDifficulty, estimatedHours: perDayEstimatedHours } : task)
         }
       }
     }
@@ -321,7 +329,7 @@ export function NotionTasks() {
                 <span style={{ marginLeft: 8, fontWeight: 400, fontSize: 11, color: 'var(--muted-foreground)' }}>
                   {group.tasks.length} {group.tasks.length === 1 ? 'tarea' : 'tareas'}
                   {' \u00B7 '}
-                  {group.tasks.reduce((s, t) => s + t.estimatedHours, 0)}h est.
+                  {formatHours(group.tasks.reduce((s, t) => s + t.estimatedHours, 0))}h est.
                 </span>
               </div>
 
@@ -376,7 +384,7 @@ export function NotionTasks() {
                           {/* Estimated hours */}
                           {task.estimatedHours > 0 && (
                             <span style={{ ...badgeStyle, color:'var(--warning)', background:'color-mix(in oklch, var(--warning) 12%, transparent)' }}>
-                              {task.estimatedHours}h
+                              {formatHours(task.estimatedHours)}h
                             </span>
                           )}
 
