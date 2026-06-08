@@ -277,7 +277,17 @@ function EditableNotionAction({ action, onSaved }: { action: NotionAction; onSav
           <label className="block text-xs font-medium text-muted-foreground">Resumen de la acción<textarea value={summary} disabled={executed} onChange={e => setSummary(e.target.value)} className={`${inputClass} min-h-16`} /></label>
           <label className="block text-xs font-medium text-muted-foreground">Descripción<textarea value={form.descripcion} disabled={executed} onChange={e => setForm({ ...form, descripcion: e.target.value })} className={`${inputClass} min-h-24`} /></label>
           <label className="block text-xs font-medium text-muted-foreground">Contenido extraído<textarea value={form.contenido_extraido} disabled={executed} onChange={e => setForm({ ...form, contenido_extraido: e.target.value })} className={`${inputClass} min-h-24`} /></label>
-          <label className="block text-xs font-medium text-muted-foreground">Detalle / plan para el agente<textarea value={form.plan} disabled={executed} onChange={e => setForm({ ...form, plan: e.target.value })} className={`${inputClass} min-h-32`} /></label>
+          <label className="block text-xs font-medium text-muted-foreground">
+            Plan específico de esta tarea
+            <textarea
+              value={form.plan}
+              disabled={executed}
+              onChange={e => setForm({ ...form, plan: e.target.value })}
+              placeholder="Pasos concretos para ejecutar esta tarea. No incluyas aquí el plan global del triaje ni otras tareas."
+              className={`${inputClass} min-h-32`}
+            />
+            <span className="mt-1 block text-[11px] text-muted-foreground">Este plan pertenece solo a esta tarea Notion; el plan global del triaje se muestra aparte.</span>
+          </label>
           <label className="block text-xs font-medium text-muted-foreground">Responsable<select multiple value={form.responsable_ids} disabled={executed} onChange={e => setForm({ ...form, responsable_ids: Array.from(e.target.selectedOptions).map(o => o.value) })} className={`${inputClass} min-h-28`}>
             {responsibleOptions.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}
           </select><span className="mt-1 block text-[11px] text-muted-foreground">Puedes seleccionar uno o varios responsables.</span></label>
