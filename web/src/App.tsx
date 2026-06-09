@@ -14,7 +14,6 @@ import { StatusBar } from './components/StatusBar'
 import { Settings } from './components/Settings'
 import { HelpModal } from './components/HelpModal'
 import { HermesCopilotPanel } from './components/HermesCopilotPanel'
-import { MaintenancePanel } from './components/MaintenancePanel'
 import { Login } from './components/Login'
 import { Setup } from './components/Setup'
 import { TrustCertificate } from './components/TrustCertificate'
@@ -29,7 +28,7 @@ import { usePreferencesProvider, usePreferences, PreferencesContext } from './ho
 import { useAuth } from './hooks/useAuth'
 import { applyTheme } from './theme'
 
-type View = 'overview' | 'session' | 'settings' | 'setup' | 'split' | 'tasks' | 'triaje' | 'fullscreen'
+type View = 'overview' | 'session' | 'settings' | 'setup' | 'split' | 'tasks' | 'triaje' | 'fullscreen' | 'maintenance'
 
 const MAINTENANCE_PREFIX = 'melmacia-dev-mantenimiento'
 function isMaintenanceSessionName(name: string): boolean { return name === MAINTENANCE_PREFIX || name.startsWith(MAINTENANCE_PREFIX + '-') }
@@ -49,6 +48,9 @@ function getViewFromPath(): { view: View; sessionKey: string | null } {
   }
   if (window.location.pathname === '/triaje-view') {
     return { view: 'triaje', sessionKey: null }
+  }
+  if (window.location.pathname === '/maintenance') {
+    return { view: 'maintenance', sessionKey: null }
   }
   // /session/<host>/<name> or /session/<name> (backward compat)
   const hostMatch = window.location.pathname.match(/^\/session\/([^/]+)\/(.+)$/)
@@ -88,12 +90,12 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
   const [terminalFullscreen, setTerminalFullscreen] = useState(false)
   const [helpOpen, setHelpOpen] = useState(false)
   const [hermesOpen, setHermesOpen] = useState(false)
-  const [maintenanceOpen, setMaintenanceOpen] = useState(false)
-  const [selectedMaintenanceSession, setSelectedMaintenanceSession] = useState('')
+  const [maintenanceTabIdx, setMaintenanceTabIdx] = useState(0)
   const [focusSessionName, setFocusSessionName] = useState('')
   const pendingSessionRef = useRef<string | null>(null)
   const { prefs, updatePrefs } = usePreferences()
   const visibleSessions = useMemo(() => sessions.filter(s => !isMaintenanceSessionName(s.name)), [sessions])
+  const maintenanceSessions = useMemo(() => sessions.filter(s => isMaintenanceSessionName(s.name)), [sessions])
   const visibleToolEvents = useMemo(() => allToolEvents.filter(e => !isMaintenanceSessionName(e.session)), [allToolEvents])
 
   // Auto-lock: idle detection + optional background accelerator
@@ -169,6 +171,8 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
       path = '/tasks'
     } else if (view === 'triaje') {
       path = '/triaje-view'
+    } else if (view === 'maintenance') {
+      path = '/maintenance'
     } else if (sessKey) {
       const { host, name } = parseSessionKey(sessKey)
       if (host) {
@@ -193,7 +197,7 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
       const mod = e.metaKey || e.ctrlKey
 
       // Quick switcher (Focus has its own session-only switcher)
-      if (currentView === 'fullscreen') return
+      if (currentView === 'fullscreen' || currentView === 'maintenance') return
 
       if (mod) {
         let match = false
@@ -432,23 +436,24 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
     navigateTo(null, 'fullscreen')
   }, [navigateTo, refresh, sessions])
 
-  const openMaintenancePanel = useCallback(() => {
-    const current = sessions.find(s => isMaintenanceSessionName(s.name))
-    if (current && !selectedMaintenanceSession) setSelectedMaintenanceSession(current.name)
-    setMaintenanceOpen(true)
-  }, [sessions, selectedMaintenanceSession])
+  const openMaintenanceFocus = useCallback(() => {
+    setMaintenanceTabIdx(0)
+    navigateTo(null, 'maintenance')
+  }, [navigateTo])
 
-  const createMaintenanceSession = useCallback(async (objective: string): Promise<string> => {
+  const createMaintenanceSession = useCallback(async () => {
+    const objective = window.prompt('¿Qué trabajo de mantenimiento quieres abrir en Pi?')?.trim()
+    if (!objective) return
     const suffix = new Date().toISOString().replace(/[-:.TZ]/g, '').slice(0, 14)
     const sessionName = `${MAINTENANCE_PREFIX}-${suffix}`
     const prompt = `Estamos trabajando en mantenimiento de melmacia-dev.
 
 Objetivo concreto:
-${objective.trim()}
+${objective}
 
 Reglas:
 - Trabaja en /home/alberto/repos/guppi salvo que el objetivo indique otra cosa.
-- Si afecta a la sección Triaje, recuerda que Triaje es una sección interna de melmacia-dev.
+- Si afecta a Triaje, recuerda que Triaje es una sección interna de melmacia-dev.
 - Mantén melmacia-dev solo accesible vía Tailscale.
 - Para cambios web/UI, valida visualmente además de ejecutar build/tests cuando aplique.
 - Sé conciso, confirma el plan y ejecuta los cambios en esta sesión Pi.`
@@ -459,10 +464,16 @@ Reglas:
     })
     if (!res.ok) throw new Error(await res.text())
     await refresh()
-    setSelectedMaintenanceSession(sessionName)
-    setMaintenanceOpen(true)
-    return sessionName
-  }, [refresh])
+    try {
+      const sessionsRes = await fetch('/api/sessions')
+      if (sessionsRes.ok) {
+        const latest: Session[] = await sessionsRes.json()
+        const idx = latest.filter(s => isMaintenanceSessionName(s.name)).findIndex(s => s.name === sessionName)
+        setMaintenanceTabIdx(Math.max(0, idx))
+      }
+    } catch {}
+    navigateTo(null, 'maintenance')
+  }, [navigateTo, refresh])
 
   const handleCreateSession = useCallback(async (name: string, hostId?: string) => {
     setNewSessionModalOpen(false)
@@ -501,6 +512,8 @@ Reglas:
       } else {
         document.title = `${displayName} — Melmacia Dev`
       }
+    } else if (currentView === 'maintenance') {
+      document.title = 'Mantenimiento — Melmacia Dev'
     } else if (currentView === 'settings') {
       document.title = 'settings — Melmacia Dev'
     } else {
@@ -520,8 +533,8 @@ Reglas:
     ? focusSessionName
     : selectedSession ? parseSessionKey(selectedSession).name : ''
 
-  const fullscreenData = useMemo((): { tabs: TabInfo[]; initialIndex: number } => {
-    const items: TabInfo[] = visibleSessions.map((s, idx) => {
+  const buildFocusTabs = useCallback((itemsSource: Session[], activeIdx: number): TabInfo[] => {
+    return itemsSource.map((s, idx) => {
       const sn = s.name
       let taskTitle = ''
       try { taskTitle = localStorage.getItem('guppi:notion-title:' + sn) || '' } catch {}
@@ -536,11 +549,20 @@ Reglas:
         windowIdx: null,
         needsAttention: events.some((e: any) => e.status === 'waiting'),
         hasError: events.some((e: any) => e.status === 'error'),
-        active: events.some((e: any) => e.status === 'active') || idx === fullscreenTabIdx,
+        active: events.some((e: any) => e.status === 'active') || idx === activeIdx,
       }
     })
+  }, [getSessionEvents])
+
+  const fullscreenData = useMemo((): { tabs: TabInfo[]; initialIndex: number } => {
+    const items = buildFocusTabs(visibleSessions, fullscreenTabIdx)
     return { tabs: items, initialIndex: Math.max(0, Math.min(fullscreenTabIdx, Math.max(0, items.length - 1))) }
-  }, [visibleSessions, fullscreenTabIdx, getSessionEvents])
+  }, [visibleSessions, fullscreenTabIdx, buildFocusTabs])
+
+  const maintenanceData = useMemo((): { tabs: TabInfo[]; initialIndex: number } => {
+    const items = buildFocusTabs(maintenanceSessions, maintenanceTabIdx)
+    return { tabs: items, initialIndex: Math.max(0, Math.min(maintenanceTabIdx, Math.max(0, items.length - 1))) }
+  }, [maintenanceSessions, maintenanceTabIdx, buildFocusTabs])
 
   const renameSessionEverywhere = useCallback(async (oldName: string, newName: string) => {
     const res = await fetch('/api/session/rename', {
@@ -664,7 +686,7 @@ Reglas:
       {/* TopBar - full width */}
       {(!terminalFullscreen || !prefs.fullscreen_hide_alerts) && (
         <TopBar
-          currentView={maintenanceOpen ? 'maintenance' : currentView}
+          currentView={currentView}
           currentTheme={prefs.theme}
           sidebarCollapsed={sidebarCollapsed}
           onToggleCollapse={() => setSidebarCollapsed(c => !c)}
@@ -673,11 +695,12 @@ Reglas:
           onNewSession={openNewSessionModal}
           onNewTask={() => setNewTaskMode('task')}
           onNewTaskSession={() => setNewTaskMode('task-session')}
+          onNewMaintenanceSession={createMaintenanceSession}
           onSplit={() => navigateTo(null, 'split')}
           onFocus={() => { setFullscreenTabIdx(0); navigateTo(null, 'fullscreen') }}
           onTasks={() => navigateTo(null, 'tasks')}
           onTriaje={() => navigateTo(null, 'triaje')}
-          onMaintenance={openMaintenancePanel}
+          onMaintenance={openMaintenanceFocus}
           onThemeToggle={() => {
             const next = prefs.theme === 'light' ? 'dark' : 'light'
             applyTheme(next, prefs.custom_theme)
@@ -709,7 +732,7 @@ Reglas:
           />
         )}
         <div className="flex-1 flex flex-col overflow-hidden relative">
-          {!hermesOpen && !maintenanceOpen && currentView !== 'settings' && currentView !== 'setup' && (
+          {!hermesOpen && currentView !== 'settings' && currentView !== 'setup' && currentView !== 'maintenance' && (
             <button
               onClick={() => setHermesOpen(true)}
               title="Abrir Copilot"
@@ -745,6 +768,28 @@ Reglas:
               getSessionEvents={getSessionEvents}
               getSessionActivity={getSessionActivity}
             />
+          ) : currentView === 'maintenance' ? (
+            maintenanceSessions.length === 0 ? (
+              <div className="flex-1 flex items-center justify-center bg-background text-foreground p-8">
+                <div className="max-w-md text-center border border-border bg-card rounded-xl p-6 shadow-xl">
+                  <h2 className="text-lg font-bold mb-2">Mantenimiento</h2>
+                  <p className="text-sm text-muted-foreground mb-4">No hay sesiones de mantenimiento. Crea una sesión Pi específica para trabajar sobre melmacia-dev.</p>
+                  <button onClick={createMaintenanceSession} className="px-4 py-2 rounded bg-primary text-primary-foreground text-sm font-semibold">Crear sesión mantenimiento</button>
+                </div>
+              </div>
+            ) : (
+              <FullscreenView
+                tabs={maintenanceData.tabs}
+                initialIndex={maintenanceData.initialIndex}
+                sessions={maintenanceSessions}
+                onExit={() => navigateTo(null)}
+                onKillSession={killSessionEverywhere}
+                onRenameSession={renameSessionEverywhere}
+                onActiveSessionChange={setFocusSessionName}
+                getSessionEvents={getSessionEvents}
+                getSessionActivity={getSessionActivity}
+              />
+            )
           ) : currentView === 'setup' ? (
             <Setup onComplete={() => navigateTo(null)} />
           ) : currentView === 'settings' ? (
@@ -771,15 +816,6 @@ Reglas:
             />
           )}
         </div>
-        <MaintenancePanel
-          open={maintenanceOpen}
-          sessions={sessions}
-          selectedSession={selectedMaintenanceSession}
-          prefix={MAINTENANCE_PREFIX}
-          onSelectSession={setSelectedMaintenanceSession}
-          onCreateSession={createMaintenanceSession}
-          onClose={() => setMaintenanceOpen(false)}
-        />
         <HermesCopilotPanel
           open={hermesOpen}
           currentSessionName={hermesSessionName}

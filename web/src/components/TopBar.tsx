@@ -14,6 +14,7 @@ interface TopBarProps {
   onNewSession?: () => void
   onNewTask?: () => void
   onNewTaskSession?: () => void
+  onNewMaintenanceSession?: () => void
   onSplit?: () => void
   onFocus?: () => void
   onTasks?: () => void
@@ -42,6 +43,7 @@ export function TopBar({
   onNewSession,
   onNewTask,
   onNewTaskSession,
+  onNewMaintenanceSession,
   onSplit,
   onFocus,
   onTasks,
@@ -135,6 +137,9 @@ export function TopBar({
                 </button>
                 <button className="w-full text-left px-3 py-2 hover:bg-accent text-foreground" onClick={() => { setCreateOpen(false); onNewTaskSession?.() }}>
                   Crear tarea y ejecutar sesión
+                </button>
+                <button className="w-full text-left px-3 py-2 hover:bg-accent text-foreground" onClick={() => { setCreateOpen(false); onNewMaintenanceSession?.() }}>
+                  Crear sesión mantenimiento
                 </button>
               </div>
             )}
