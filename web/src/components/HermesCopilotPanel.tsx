@@ -48,6 +48,7 @@ interface HermesCopilotPanelProps {
   currentSessionName: string
   sessions: Session[]
   onClose: () => void
+  draft?: { id: number; text: string } | null
 }
 
 const STORAGE_KEY = 'guppi:hermes-copilot-state'
@@ -162,7 +163,7 @@ function parsePlan(text: string): DetectedPlan | null {
   return { steps, risks, messageIndex: -1 }
 }
 
-export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose }: HermesCopilotPanelProps) {
+export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose, draft }: HermesCopilotPanelProps) {
   const [allState, setAllState] = useState<Record<string, CopilotSessionState>>(() => loadState())
   const [managedSessions, setManagedSessions] = useState<string[]>(() => {
     try { return JSON.parse(localStorage.getItem('guppi:copilot-sessions:' + currentSessionName) || '[]') } catch { return [] }
@@ -246,6 +247,10 @@ export function HermesCopilotPanel({ open, currentSessionName, sessions, onClose
       setPlanMessageIndex(-1)
     }
   }, [state.messages, planMessageIndex])
+  useEffect(() => {
+    if (!open || !draft?.text) return
+    setMessage(prev => prev.trim() ? prev : draft.text)
+  }, [open, draft?.id, draft?.text])
   useEffect(() => {
     return () => {
       if (followUpTimerRef.current) window.clearTimeout(followUpTimerRef.current)

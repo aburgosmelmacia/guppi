@@ -84,6 +84,7 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
   const [terminalFullscreen, setTerminalFullscreen] = useState(false)
   const [helpOpen, setHelpOpen] = useState(false)
   const [hermesOpen, setHermesOpen] = useState(false)
+  const [copilotDraft, setCopilotDraft] = useState<{ id: number; text: string } | null>(null)
   const [focusSessionName, setFocusSessionName] = useState('')
   const pendingSessionRef = useRef<string | null>(null)
   const { prefs, updatePrefs } = usePreferences()
@@ -424,6 +425,29 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
     navigateTo(null, 'fullscreen')
   }, [navigateTo, refresh, sessions])
 
+  const openImprovementChat = useCallback(async () => {
+    const sessionName = 'melmacia-dev'
+    try {
+      if (!sessions.some(s => s.name === sessionName)) {
+        const res = await fetch('/api/session/new', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: sessionName }),
+        })
+        if (!res.ok) throw new Error(await res.text())
+        await refresh()
+      }
+      navigateTo(sessionName, 'session')
+      setCopilotDraft({
+        id: Date.now(),
+        text: 'Quiero trabajar en una mejora de melmacia-dev. Actúa como Copilot orquestador: primero ayúdame a concretar el objetivo, luego propón un plan breve, y cualquier acción real debe ejecutarse únicamente en esta sesión visible mediante GUPPI_INJECT_BEGIN/GUPPI_INJECT_END. Si es una mejora web/UI, exige validación visual real además de build/tests.',
+      })
+      setHermesOpen(true)
+    } catch (e: any) {
+      alert(e.message || 'No se pudo abrir el chat de mejora')
+    }
+  }, [navigateTo, refresh, sessions])
+
   const handleCreateSession = useCallback(async (name: string, hostId?: string) => {
     setNewSessionModalOpen(false)
     try {
@@ -637,6 +661,7 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
           onFocus={() => { setFullscreenTabIdx(0); navigateTo(null, 'fullscreen') }}
           onTasks={() => navigateTo(null, 'tasks')}
           onTriaje={() => navigateTo(null, 'triaje')}
+          onImprovementChat={openImprovementChat}
           onThemeToggle={() => {
             const next = prefs.theme === 'light' ? 'dark' : 'light'
             applyTheme(next, prefs.custom_theme)
@@ -735,6 +760,7 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
           currentSessionName={hermesSessionName}
           sessions={sessions}
           onClose={() => setHermesOpen(false)}
+          draft={copilotDraft}
         />
       </div>
       {/* StatusBar - full width */}
