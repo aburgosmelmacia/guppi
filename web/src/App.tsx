@@ -348,7 +348,10 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
 
   const handleQuickSwitch = useCallback(async (sessKey: string, windowIndex?: number) => {
     setQuickSwitcherOpen(false)
-    navigateTo(sessKey)
+    // Navigate to fullscreen (focus) mode when selecting a session
+    const idx = visibleSessions.findIndex(s => sessionKey(s) === sessKey)
+    setFullscreenTabIdx(Math.max(0, idx))
+    navigateTo(null, 'fullscreen')
     if (windowIndex !== undefined) {
       const { host, name } = parseSessionKey(sessKey)
       try {
@@ -363,7 +366,7 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
     }
     // Refocus after navigation and window switch settle
     setTimeout(() => refocusTerminal(), 200)
-  }, [navigateTo, refocusTerminal])
+  }, [navigateTo, refocusTerminal, visibleSessions, setFullscreenTabIdx])
 
   const openNewSessionModal = useCallback(() => {
     setQuickSwitcherOpen(false)
