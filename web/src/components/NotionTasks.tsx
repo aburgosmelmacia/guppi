@@ -50,7 +50,7 @@ function weekStart(dateStr: string): string { const d=fromStr(dateStr); const da
 function rangeLabel(t: EnrichedTask): string { return t.planStart && t.planEnd && t.planEnd!==t.planStart ? `${dayLabel(t.planStart)} → ${dayLabel(t.planEnd)}` : '' }
 function taskBusinessSpan(t: EnrichedTask): number { return Math.max(1, businessDays(t.planStart, t.planEnd || t.planStart).length) }
 
-export function NotionTasks() {
+export function NotionTasks({ onOpenTaskSession }: { onOpenTaskSession?: (task: { task_id: string; title: string }) => Promise<void> | void }) {
   const [loading, setLoading] = useState(true)
   const [starting, setStarting] = useState<string | null>(null)
   const [rawTasks, setRawTasks] = useState<EnrichedTask[]>([])
@@ -124,7 +124,7 @@ export function NotionTasks() {
 
   const changeTaskStatus = async (task: EnrichedTask, status: string) => {
     await patchTask(task, { status })
-    if (status === 'En progreso' && !openSessions.has(task.task_id)) await startSession(task)
+    if (status === 'En progreso') await startSession(task)
   }
 
   const dayGroups = useMemo<DayGroup[]>(() => {
@@ -155,21 +155,32 @@ export function NotionTasks() {
 
   const startSession = async (task: EnrichedTask) => {
     setStarting(task.id)
-    try { const res = await fetch('/api/session/start', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ task_id: task.task_id, title: task.title }) }); if(res.ok){ try{localStorage.setItem('guppi:notion:'+task.task_id,task.id); if(task.title)localStorage.setItem('guppi:notion-title:'+task.task_id,task.title)}catch{}; fetchSessions() } } catch {}
-    setStarting(null)
+    try {
+      try{localStorage.setItem('guppi:notion:'+task.task_id,task.id); if(task.title)localStorage.setItem('guppi:notion-title:'+task.task_id,task.title)}catch{}
+      if (onOpenTaskSession) {
+        await onOpenTaskSession({ task_id: task.task_id, title: task.title })
+      } else {
+        const res = await fetch('/api/session/start', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ task_id: task.task_id, title: task.title }) })
+        if(res.ok) fetchSessions()
+      }
+    } catch (e: any) {
+      alert(e.message || 'No se pudo abrir la sesión')
+    } finally {
+      setStarting(null)
+    }
   }
 
   const saveTaskEdit = async (task: EnrichedTask) => { setSavingEdit(true); try { await patchTask(task, {}); setEditing(null); await fetchTasks() } catch(e:any){ alert(e.message || 'No se pudo guardar la tarea') } finally { setSavingEdit(false) } }
 
   const TaskCard = ({ task, compact=false }: { task: EnrichedTask; compact?: boolean }) => {
     const ug = URGENCY[task.urgency]
-    return <div draggable onDragStart={e=>dragTask(e, task)} style={cardStyle}>
+    return <div draggable onDragStart={e=>dragTask(e, task)} style={cardStyle} title={`${task.task_id} — ${task.title}`}>
       {ug && <div style={{ width:3, borderRadius:'2px 0 0 2px', flexShrink:0, background:ug.color, margin:'-10px 0 -10px -14px' }} />}
       <div style={{ flex:1, minWidth:0 }}>
         <div style={{ display:'flex', alignItems:'center', gap:6 }}>
           <span style={{ fontSize:11, color:'var(--primary)', fontWeight:600, whiteSpace:'nowrap' }}>{task.task_id}</span>
           {openSessions.has(task.task_id) && <span style={{ fontSize:9, fontWeight:700, color:'#000', background:'var(--success)', borderRadius:3, padding:'1px 4px', whiteSpace:'nowrap' }}>ABIERTA</span>}
-          <span style={{ fontSize:12, color:'var(--foreground)', fontWeight:600, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>{task.title}</span>
+          <span title={task.title} style={{ fontSize:12, color:'var(--foreground)', fontWeight:600, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>{task.title}</span>
         </div>
         {!compact && <div style={{ display:'flex', gap:8, marginTop:4, alignItems:'center', flexWrap:'wrap' }}>
           <span style={badgeStyle}>{task.status}</span>{ug && <span style={{...badgeStyle,color:ug.color,background:ug.bg}}>{ug.label}</span>}

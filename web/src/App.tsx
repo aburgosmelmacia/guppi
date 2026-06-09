@@ -395,6 +395,35 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
     }
   }, [navigateTo, refresh])
 
+  const openTaskSessionInFocus = useCallback(async (task: { task_id: string; title: string }) => {
+    const existingIdx = sessions.findIndex(s => s.name === task.task_id)
+    if (existingIdx >= 0) {
+      setFullscreenTabIdx(existingIdx)
+      navigateTo(null, 'fullscreen')
+      return
+    }
+
+    const res = await fetch('/api/session/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ task_id: task.task_id, title: task.title }),
+    })
+    if (!res.ok) throw new Error(await res.text())
+    try {
+      if (task.title) localStorage.setItem('guppi:notion-title:' + task.task_id, task.title)
+    } catch {}
+    await refresh()
+    try {
+      const sessionsRes = await fetch('/api/sessions')
+      if (sessionsRes.ok) {
+        const latest: Session[] = await sessionsRes.json()
+        const idx = latest.findIndex(s => s.name === task.task_id)
+        setFullscreenTabIdx(Math.max(0, idx))
+      }
+    } catch {}
+    navigateTo(null, 'fullscreen')
+  }, [navigateTo, refresh, sessions])
+
   const handleCreateSession = useCallback(async (name: string, hostId?: string) => {
     setNewSessionModalOpen(false)
     try {
@@ -652,7 +681,7 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
             <TriajeView />
           ) : currentView === 'tasks' ? (
             <div className="flex-1 min-h-0 flex overflow-hidden">
-              <NotionTasks />
+              <NotionTasks onOpenTaskSession={openTaskSessionInFocus} />
             </div>
           ) : currentView === 'split' ? (
             <TabbedView
