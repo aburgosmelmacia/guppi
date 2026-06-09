@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Terminal } from './Terminal'
 import { type Session } from '../hooks/useSessions'
 
@@ -16,10 +16,36 @@ function shortName(name: string, prefix: string): string {
   return name.startsWith(prefix + '-') ? name.slice(prefix.length + 1) : name
 }
 
+function isMaintenanceName(name: string, prefix: string): boolean {
+  return name === prefix || name.startsWith(prefix + '-')
+}
+
 export function MaintenancePanel({ open, sessions, selectedSession, prefix, onSelectSession, onCreateSession, onClose }: MaintenancePanelProps) {
   const [objective, setObjective] = useState('')
   const [creating, setCreating] = useState(false)
-  const maintenanceSessions = useMemo(() => sessions.filter(s => s.name === prefix || s.name.startsWith(prefix + '-')), [sessions, prefix])
+  const [composerOpen, setComposerOpen] = useState(true)
+  const [localSessionNames, setLocalSessionNames] = useState<string[]>(() => {
+    try { return JSON.parse(localStorage.getItem('melmacia-dev:maintenance-sessions') || '[]') } catch { return [] }
+  })
+
+  const maintenanceSessions = useMemo(() => sessions.filter(s => isMaintenanceName(s.name, prefix)), [sessions, prefix])
+  const sessionNames = useMemo(() => {
+    const names = new Set<string>()
+    maintenanceSessions.forEach(s => names.add(s.name))
+    localSessionNames.filter(n => isMaintenanceName(n, prefix)).forEach(n => names.add(n))
+    return Array.from(names).sort().reverse()
+  }, [maintenanceSessions, localSessionNames, prefix])
+  const selectedExists = !!selectedSession && sessionNames.includes(selectedSession)
+  const activeSession = selectedExists ? selectedSession : (sessionNames[0] || '')
+
+  useEffect(() => {
+    if (!open) return
+    if (!selectedSession && activeSession) onSelectSession(activeSession)
+  }, [open, selectedSession, activeSession, onSelectSession])
+
+  useEffect(() => {
+    try { localStorage.setItem('melmacia-dev:maintenance-sessions', JSON.stringify(localSessionNames.slice(0, 50))) } catch {}
+  }, [localSessionNames])
 
   if (!open) return null
 
@@ -28,8 +54,11 @@ export function MaintenancePanel({ open, sessions, selectedSession, prefix, onSe
     if (!text || creating) return
     setCreating(true)
     try {
-      await onCreateSession(text)
+      const name = await onCreateSession(text)
+      setLocalSessionNames(prev => [name, ...prev.filter(n => n !== name)].slice(0, 50))
+      onSelectSession(name)
       setObjective('')
+      setComposerOpen(false)
     } catch (e: any) {
       alert(e.message || 'No se pudo crear la sesión de mantenimiento')
     } finally {
@@ -39,65 +68,78 @@ export function MaintenancePanel({ open, sessions, selectedSession, prefix, onSe
 
   return (
     <div className="fixed inset-0 z-[9990] pointer-events-none">
-      <div className="absolute inset-0 bg-black/20 pointer-events-auto" onClick={onClose} />
-      <div className="absolute right-4 top-16 bottom-6 w-[min(1180px,calc(100vw-2rem))] pointer-events-auto rounded-xl border border-border bg-card shadow-2xl overflow-hidden flex flex-col">
-        <div className="h-12 px-4 border-b border-border flex items-center justify-between gap-3 bg-card">
-          <div className="min-w-0">
-            <div className="text-sm font-bold text-foreground">Mantenimiento de melmacia-dev</div>
-            <div className="text-[11px] text-muted-foreground truncate">Sesiones ocultas de Pi para trabajos internos sobre melmacia-dev</div>
+      <div className="absolute inset-0 bg-black/25 pointer-events-auto" onClick={onClose} />
+      <div className="absolute inset-3 md:inset-6 pointer-events-auto rounded-xl border border-border bg-background shadow-2xl overflow-hidden flex flex-col">
+        <div className="h-12 px-4 border-b border-border flex items-center justify-between gap-3 bg-card shrink-0">
+          <div className="min-w-0 flex items-center gap-3">
+            <div>
+              <div className="text-sm font-bold text-foreground">Mantenimiento de melmacia-dev</div>
+              <div className="text-[11px] text-muted-foreground truncate">Focus privado: solo sesiones Pi de mantenimiento</div>
+            </div>
+            <span className="text-[11px] px-2 py-1 rounded bg-secondary text-muted-foreground border border-border">{sessionNames.length} sesiones</span>
           </div>
-          <button onClick={onClose} className="px-3 py-1.5 rounded border border-border bg-secondary text-foreground text-xs hover:bg-accent">Cerrar</button>
+          <div className="flex items-center gap-2">
+            <button onClick={() => setComposerOpen(o => !o)} className="px-3 py-1.5 rounded border border-border bg-secondary text-foreground text-xs hover:bg-accent">
+              {composerOpen ? 'Ocultar nuevo' : 'Nuevo trabajo'}
+            </button>
+            <button onClick={onClose} className="px-3 py-1.5 rounded border border-border bg-secondary text-foreground text-xs hover:bg-accent">Cerrar</button>
+          </div>
         </div>
 
-        <div className="grid grid-cols-[300px_1fr] min-h-0 flex-1">
-          <aside className="border-r border-border bg-background/60 p-3 flex flex-col gap-3 min-h-0">
-            <div className="space-y-2">
-              <label className="text-[11px] font-semibold text-muted-foreground">Nuevo trabajo</label>
-              <textarea
-                value={objective}
-                onChange={e => setObjective(e.target.value)}
-                placeholder="Ej.: Revisar por qué el calendario no arrastra bien tareas multi-día…"
-                className="w-full h-28 resize-none rounded border border-border bg-input text-foreground text-xs p-2 outline-none focus:ring-1 focus:ring-primary"
-              />
+        {composerOpen && (
+          <div className="border-b border-border bg-card/70 p-3 shrink-0">
+            <div className="grid grid-cols-[1fr_auto] gap-3 items-end">
+              <label className="block">
+                <div className="text-[11px] font-semibold text-muted-foreground mb-1">Nuevo trabajo de mantenimiento</div>
+                <textarea
+                  value={objective}
+                  onChange={e => setObjective(e.target.value)}
+                  onKeyDown={e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') create() }}
+                  placeholder="Ej.: Mejorar la vista Kanban de tareas, revisar Triaje, ajustar acceso Tailscale…"
+                  className="w-full h-20 resize-none rounded border border-border bg-input text-foreground text-xs p-2 outline-none focus:ring-1 focus:ring-primary"
+                />
+              </label>
               <button
                 onClick={create}
                 disabled={!objective.trim() || creating}
-                className="w-full px-3 py-2 rounded bg-primary text-primary-foreground text-xs font-semibold disabled:opacity-50"
+                className="px-4 py-2 rounded bg-primary text-primary-foreground text-xs font-semibold disabled:opacity-50 h-10"
               >
-                {creating ? 'Creando sesión Pi…' : 'Crear sesión Pi'}
+                {creating ? 'Creando Pi…' : 'Crear sesión Pi'}
               </button>
             </div>
+          </div>
+        )}
 
-            <div className="border-t border-border pt-3 min-h-0 flex-1 flex flex-col">
-              <div className="text-[11px] font-semibold text-muted-foreground mb-2">Sesiones de mantenimiento</div>
-              <div className="flex-1 overflow-auto space-y-1">
-                {maintenanceSessions.length === 0 ? (
-                  <div className="text-xs text-muted-foreground border border-dashed border-border rounded p-3">Crea un trabajo para abrir una sesión Pi oculta.</div>
-                ) : maintenanceSessions.map(s => (
-                  <button
-                    key={s.name}
-                    onClick={() => onSelectSession(s.name)}
-                    className={`w-full text-left px-2 py-2 rounded border text-xs transition-colors ${selectedSession === s.name ? 'border-primary bg-primary/10 text-foreground' : 'border-transparent hover:bg-accent text-muted-foreground'}`}
-                    title={s.name}
-                  >
-                    <div className="font-semibold truncate">{shortName(s.name, prefix)}</div>
-                    <div className="text-[10px] opacity-70 truncate">{s.windows?.[0]?.name || 'Pi'}</div>
-                  </button>
-                ))}
-              </div>
-            </div>
-          </aside>
-
-          <main className="min-h-0 bg-background">
-            {selectedSession ? (
-              <Terminal sessionName={selectedSession} />
-            ) : (
-              <div className="h-full flex items-center justify-center text-sm text-muted-foreground p-8 text-center">
-                Selecciona una sesión de mantenimiento o crea una nueva para empezar a trabajar con Pi.
-              </div>
-            )}
-          </main>
+        <div className="h-12 border-b border-border bg-card/90 flex items-center gap-1 px-2 overflow-x-auto shrink-0">
+          {sessionNames.length === 0 ? (
+            <div className="text-xs text-muted-foreground px-2">No hay sesiones de mantenimiento todavía.</div>
+          ) : sessionNames.map(name => {
+            const live = maintenanceSessions.some(s => s.name === name)
+            return (
+              <button
+                key={name}
+                onClick={() => onSelectSession(name)}
+                title={name}
+                className={`shrink-0 max-w-[260px] px-3 py-2 rounded-md border text-xs transition-colors ${activeSession === name ? 'border-primary bg-primary/12 text-foreground' : 'border-border bg-background hover:bg-accent text-muted-foreground'}`}
+              >
+                <span className={`inline-block w-2 h-2 rounded-full mr-2 ${live ? 'bg-green-500' : 'bg-yellow-500'}`} />
+                <span className="font-semibold">{shortName(name, prefix)}</span>
+              </button>
+            )
+          })}
         </div>
+
+        <main className="min-h-0 flex-1 flex bg-background">
+          {activeSession ? (
+            <div className="min-h-0 flex-1 flex flex-col">
+              <Terminal sessionName={activeSession} />
+            </div>
+          ) : (
+            <div className="h-full flex-1 flex items-center justify-center text-sm text-muted-foreground p-8 text-center">
+              Crea un trabajo para abrir una sesión Pi oculta de mantenimiento.
+            </div>
+          )}
+        </main>
       </div>
     </div>
   )
