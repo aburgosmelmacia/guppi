@@ -696,7 +696,7 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
           />
         )}
         <div className="flex-1 flex flex-col overflow-hidden relative">
-          {!hermesOpen && currentView !== 'settings' && currentView !== 'setup' && (
+          {!hermesOpen && currentView !== 'settings' && currentView !== 'setup' && currentView !== 'maintenance' && (
             <button
               onClick={() => setHermesOpen(true)}
               title="Abrir Copilot"
