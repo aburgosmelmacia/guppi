@@ -442,26 +442,33 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
   }, [navigateTo])
 
   const createMaintenanceSession = useCallback(async () => {
-    const objective = window.prompt('¿Qué ocurre o qué quieres revisar en mantenimiento? Da toda la información posible; Pi empezará preguntando antes de actuar.')?.trim()
+    const objective = window.prompt('¿Qué quieres revisar o mejorar en melmacia-dev? Da toda la información posible; Pi empezará preguntando antes de actuar.')?.trim()
     if (!objective) return
     const suffix = new Date().toISOString().replace(/[-:.TZ]/g, '').slice(0, 14)
     const sessionName = `${MAINTENANCE_PREFIX}-${suffix}`
-    const prompt = `Estás en una sesión de mantenimiento de melmacia-dev.
+    const prompt = `Estás en una sesión de MANTENIMIENTO Y DESARROLLO DE MELMACIA-DEV.
 
-La persona usuaria ha abierto esta sesión porque ocurre o quiere revisar esto:
+Contexto principal — no lo trates como una tarea genérica de Melmacia:
+- melmacia-dev es este sistema interno de control del entorno de desarrollo.
+- Es el panel que usamos para gestionar sesiones tmux, Focus, Mantenimiento, tareas Notion, Triaje, terminales, Copilot y flujos de desarrollo visibles.
+- El repositorio principal está en /home/alberto/repos/guppi, aunque de cara al usuario se llama melmacia-dev.
+- Triaje es una sección interna de melmacia-dev, no un producto separado para el usuario.
+- Mantenimiento es una zona tipo Focus, pero solo para sesiones Pi de mantenimiento; Focus normal no debe mostrar estas sesiones.
+- El acceso debe seguir siendo solo por Tailscale; Triaje y la base de datos quedan locales.
+
+La persona usuaria quiere revisar/mejorar esto dentro de melmacia-dev:
 ${objective}
 
-Comportamiento obligatorio:
+Comportamiento obligatorio al iniciar:
 - NO ejecutes cambios ni comandos de modificación de entrada.
 - NO empieces a implementar nada todavía.
-- Primero responde en modo conversación: resume lo que entiendes, pregunta qué falta y pide el contexto necesario.
-- Si necesitas inspeccionar, propón exactamente qué mirarías y espera confirmación antes de actuar.
-- Cuando el usuario autorice actuar, trabaja en /home/alberto/repos/guppi salvo que indique otra ruta.
-- Recuerda que Triaje es una sección interna de melmacia-dev.
-- Mantén siempre el criterio de acceso: melmacia-dev solo vía Tailscale; Triaje y DB locales.
-- Para cambios web/UI, más adelante exige validación visual real además de build/tests cuando aplique.
+- NO respondas como si esto fuera una tarea operativa genérica de clientes/corredores/Notion.
+- Primero responde como asistente de mantenimiento de melmacia-dev: resume lo que entiendes del problema/mejora en el contexto del panel y pregunta qué información falta.
+- Si necesitas inspeccionar código, servicios, logs o UI, propón exactamente qué mirarías y espera confirmación antes de actuar.
+- Cuando el usuario autorice actuar, trabaja normalmente en /home/alberto/repos/guppi salvo que indique otra ruta.
+- Si hay cambios web/UI, más adelante exige validación visual real además de build/tests cuando aplique.
 
-Empieza preguntando qué detalles adicionales necesitas para diagnosticar bien, sin hacer nada todavía.`
+Primera respuesta esperada: una breve confirmación de que estás en contexto de melmacia-dev, un resumen de lo entendido y 2-4 preguntas concretas para orientar el diagnóstico o la mejora. No hagas nada todavía.`
     const res = await fetch('/api/session/start-pi', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
