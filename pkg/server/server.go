@@ -1554,6 +1554,134 @@ Tus objetivos:
 				json.NewEncoder(w).Encode(map[string]string{"id": created.ID, "task_id": taskID, "title": strings.TrimSpace(req.Title)})
 			})
 
+			// Update a Notion task in Tareas (MelmacIA)
+			r.Patch("/notion/tasks/{id}", func(w http.ResponseWriter, r *http.Request) {
+				if opts.NotionToken == "" {
+					http.Error(w, "Notion token not configured", http.StatusServiceUnavailable)
+					return
+				}
+				pageID := chi.URLParam(r, "id")
+				var req struct {
+					Title          *string  `json:"title,omitempty"`
+					Status         *string  `json:"status,omitempty"`
+					PlanStart      *string  `json:"planStart,omitempty"`
+					PlanEnd        *string  `json:"planEnd,omitempty"`
+					DueDate        *string  `json:"dueDate,omitempty"`
+					Urgency        *string  `json:"urgency,omitempty"`
+					Difficulty     *string  `json:"difficulty,omitempty"`
+					EstimatedHours *float64 `json:"estimatedHours,omitempty"`
+					ResponsibleIDs []string `json:"responsibleIds,omitempty"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(pageID) == "" {
+					http.Error(w, "invalid request", http.StatusBadRequest)
+					return
+				}
+
+				pageReq, _ := http.NewRequest("GET", "https://api.notion.com/v1/pages/"+pageID, nil)
+				pageReq.Header.Set("Authorization", "Bearer "+opts.NotionToken)
+				pageReq.Header.Set("Notion-Version", "2022-06-28")
+				pageResp, err := http.DefaultClient.Do(pageReq)
+				if err != nil {
+					http.Error(w, "notion page fetch failed", http.StatusBadGateway)
+					return
+				}
+				defer pageResp.Body.Close()
+				pageBody, _ := io.ReadAll(pageResp.Body)
+				if pageResp.StatusCode < 200 || pageResp.StatusCode >= 300 {
+					http.Error(w, "notion page fetch failed: "+string(pageBody), http.StatusBadGateway)
+					return
+				}
+				var page struct {
+					Properties map[string]struct {
+						Type string `json:"type"`
+					} `json:"properties"`
+				}
+				if err := json.Unmarshal(pageBody, &page); err != nil {
+					http.Error(w, "failed to parse notion page", http.StatusBadGateway)
+					return
+				}
+
+				props := map[string]interface{}{}
+				if req.Title != nil {
+					for name, prop := range page.Properties {
+						if prop.Type == "title" {
+							props[name] = map[string]interface{}{"title": []map[string]interface{}{{"text": map[string]string{"content": strings.TrimSpace(*req.Title)}}}}
+							break
+						}
+					}
+				}
+				if req.Status != nil {
+					props["Estado"] = map[string]interface{}{"status": map[string]string{"name": *req.Status}}
+				}
+				if req.PlanStart != nil || req.PlanEnd != nil {
+					start := ""
+					if req.PlanStart != nil {
+						start = strings.TrimSpace(*req.PlanStart)
+					}
+					if start == "" {
+						props["Planificación"] = map[string]interface{}{"date": nil}
+					} else {
+						date := map[string]string{"start": start}
+						if req.PlanEnd != nil && strings.TrimSpace(*req.PlanEnd) != "" {
+							date["end"] = strings.TrimSpace(*req.PlanEnd)
+						}
+						props["Planificación"] = map[string]interface{}{"date": date}
+					}
+				}
+				if req.DueDate != nil {
+					if strings.TrimSpace(*req.DueDate) == "" {
+						props["Fecha límite"] = map[string]interface{}{"date": nil}
+					} else {
+						props["Fecha límite"] = map[string]interface{}{"date": map[string]string{"start": strings.TrimSpace(*req.DueDate)}}
+					}
+				}
+				if req.Urgency != nil {
+					if strings.TrimSpace(*req.Urgency) == "" {
+						props["Urgencia"] = map[string]interface{}{"select": nil}
+					} else {
+						props["Urgencia"] = map[string]interface{}{"select": map[string]string{"name": *req.Urgency}}
+					}
+				}
+				if req.Difficulty != nil {
+					if strings.TrimSpace(*req.Difficulty) == "" {
+						props["Dificultad"] = map[string]interface{}{"select": nil}
+					} else {
+						props["Dificultad"] = map[string]interface{}{"select": map[string]string{"name": *req.Difficulty}}
+					}
+				}
+				if req.EstimatedHours != nil {
+					props["Estimación (h)"] = map[string]interface{}{"number": *req.EstimatedHours}
+				}
+				if req.ResponsibleIDs != nil {
+					people := []map[string]string{}
+					for _, id := range req.ResponsibleIDs {
+						if strings.TrimSpace(id) != "" {
+							people = append(people, map[string]string{"id": strings.TrimSpace(id)})
+						}
+					}
+					props["Responsables"] = map[string]interface{}{"people": people}
+				}
+
+				payload, _ := json.Marshal(map[string]interface{}{"properties": props})
+				nreq, _ := http.NewRequest("PATCH", "https://api.notion.com/v1/pages/"+pageID, strings.NewReader(string(payload)))
+				nreq.Header.Set("Authorization", "Bearer "+opts.NotionToken)
+				nreq.Header.Set("Notion-Version", "2022-06-28")
+				nreq.Header.Set("Content-Type", "application/json")
+				resp, err := http.DefaultClient.Do(nreq)
+				if err != nil {
+					http.Error(w, "notion update failed", http.StatusBadGateway)
+					return
+				}
+				defer resp.Body.Close()
+				bodyBytes, _ := io.ReadAll(resp.Body)
+				if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+					http.Error(w, "notion update failed: "+string(bodyBytes), http.StatusBadGateway)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.Write(bodyBytes)
+			})
+
 			// Notion tasks proxy — queries the Tareas (MelmacIA) database
 			r.Get("/notion/tasks", func(w http.ResponseWriter, r *http.Request) {
 				if opts.NotionToken == "" {

@@ -17,6 +17,8 @@ interface EnrichedTask {
   difficulty: string      // Alta | Media | Baja | ''
   difficultyVal: number   // 3=Alta, 2=Media, 1=Baja, 0=none
   estimatedHours: number  // 0 = not set
+  dueDate: string
+  responsibleIds: string[]
 }
 
 interface DayGroup {
@@ -86,6 +88,9 @@ export function NotionTasks() {
   const [rawTasks, setRawTasks] = useState<EnrichedTask[]>([])
   const [error, setError] = useState<string | null>(null)
   const [openSessions, setOpenSessions] = useState<Set<string>>(new Set())
+  const [editing, setEditing] = useState<EnrichedTask | null>(null)
+  const [savingEdit, setSavingEdit] = useState(false)
+  const [responsibles, setResponsibles] = useState<Array<{ id: string; name: string }>>([])
 
   const fetchTasks = async () => {
     setLoading(true)
@@ -129,7 +134,10 @@ export function NotionTasks() {
         // Estimación
         const estimatedHours = props['Estimación (h)']?.number || 0
 
-        return { id: page.id, task_id, title, status, planStart, planEnd, urgency, difficulty, difficultyVal, estimatedHours }
+        const dueDate = props['Fecha límite']?.date?.start || ''
+        const responsibleIds = Array.isArray(props.Responsables?.people) ? props.Responsables.people.map((p: any) => p.id).filter(Boolean) : []
+
+        return { id: page.id, task_id, title, status, planStart, planEnd, urgency, difficulty, difficultyVal, estimatedHours, dueDate, responsibleIds }
       })
       setRawTasks(mapped)
       // Cache task metadata so pane headers/summaries can show Notion context.
@@ -149,6 +157,12 @@ export function NotionTasks() {
   }
 
   useEffect(() => { fetchTasks() }, [])
+  useEffect(() => {
+    fetch('/api/notion/task-options')
+      .then(r => r.ok ? r.json() : null)
+      .then(data => setResponsibles(data?.responsibles || []))
+      .catch(() => {})
+  }, [])
 
   // Fetch open sessions to show which tasks are active
   const fetchSessions = async () => {
@@ -275,6 +289,34 @@ export function NotionTasks() {
       }
     } catch {}
     setStarting(null)
+  }
+
+  const saveTaskEdit = async (task: EnrichedTask) => {
+    setSavingEdit(true)
+    try {
+      const res = await fetch(`/api/notion/tasks/${task.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: task.title,
+          status: task.status,
+          planStart: task.planStart,
+          planEnd: task.planEnd,
+          dueDate: task.dueDate,
+          urgency: task.urgency,
+          difficulty: task.difficulty,
+          estimatedHours: task.estimatedHours,
+          responsibleIds: task.responsibleIds,
+        }),
+      })
+      if (!res.ok) throw new Error(await res.text())
+      setEditing(null)
+      await fetchTasks()
+    } catch (e: any) {
+      alert(e.message || 'No se pudo guardar la tarea')
+    } finally {
+      setSavingEdit(false)
+    }
   }
 
   // ─── Difficulty label with day-split indicator ─────────
@@ -405,6 +447,13 @@ export function NotionTasks() {
                         </div>
                       </div>
 
+                      <button
+                        onClick={() => setEditing(task)}
+                        style={{ ...actionBtn, background: 'var(--secondary)', color: 'var(--foreground)', border: '1px solid var(--border)' }}
+                      >
+                        Editar
+                      </button>
+
                       {/* Start session button */}
                       <button
                         onClick={() => startSession(task)}
@@ -424,6 +473,36 @@ export function NotionTasks() {
               </div>
             </div>
           ))}
+        </div>
+      )}
+
+      {editing && (
+        <div style={{ position:'fixed', inset:0, background:'rgba(0,0,0,0.45)', zIndex:10000, display:'flex', alignItems:'center', justifyContent:'center', padding:24 }}>
+          <div style={{ width:'min(720px, 96vw)', maxHeight:'90vh', overflow:'auto', background:'var(--card)', color:'var(--foreground)', border:'1px solid var(--border)', borderRadius:10, padding:18, boxShadow:'0 20px 60px rgba(0,0,0,.35)' }}>
+            <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', gap:12, marginBottom:14 }}>
+              <h3 style={{ fontSize:16, fontWeight:700 }}>Editar tarea {editing.task_id}</h3>
+              <button onClick={() => setEditing(null)} style={btnStyle}>Cerrar</button>
+            </div>
+            <div style={{ display:'grid', gap:12 }}>
+              <label style={labelStyle}>Título<input style={inputStyle} value={editing.title} onChange={e => setEditing({ ...editing, title:e.target.value })} /></label>
+              <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:10 }}>
+                <label style={labelStyle}>Estado<input style={inputStyle} value={editing.status} onChange={e => setEditing({ ...editing, status:e.target.value })} /></label>
+                <label style={labelStyle}>Fecha límite<input type="date" style={inputStyle} value={editing.dueDate} onChange={e => setEditing({ ...editing, dueDate:e.target.value })} /></label>
+                <label style={labelStyle}>Plan inicio<input type="date" style={inputStyle} value={editing.planStart} onChange={e => setEditing({ ...editing, planStart:e.target.value })} /></label>
+                <label style={labelStyle}>Plan fin<input type="date" style={inputStyle} value={editing.planEnd} onChange={e => setEditing({ ...editing, planEnd:e.target.value })} /></label>
+                <label style={labelStyle}>Urgencia<select style={inputStyle} value={editing.urgency} onChange={e => setEditing({ ...editing, urgency:e.target.value })}><option value="">—</option><option>Alta</option><option>Media</option><option>Baja</option></select></label>
+                <label style={labelStyle}>Dificultad<select style={inputStyle} value={editing.difficulty} onChange={e => setEditing({ ...editing, difficulty:e.target.value, difficultyVal: DIFF_VAL[e.target.value] || 0 })}><option value="">—</option><option>Alta</option><option>Media</option><option>Baja</option></select></label>
+                <label style={labelStyle}>Estimación (h)<input type="number" min="0" step="0.25" style={inputStyle} value={editing.estimatedHours || ''} onChange={e => setEditing({ ...editing, estimatedHours:Number(e.target.value || 0) })} /></label>
+              </div>
+              <label style={labelStyle}>Responsables<select multiple style={{ ...inputStyle, minHeight:110 }} value={editing.responsibleIds} onChange={e => setEditing({ ...editing, responsibleIds:Array.from(e.target.selectedOptions).map(o => o.value) })}>
+                {responsibles.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
+              </select></label>
+              <div style={{ display:'flex', justifyContent:'flex-end', gap:8, marginTop:4 }}>
+                <button onClick={() => setEditing(null)} style={btnStyle}>Cancelar</button>
+                <button onClick={() => saveTaskEdit(editing)} disabled={savingEdit} style={{ ...btnStyle, background:'var(--primary)', color:'var(--primary-foreground)' }}>{savingEdit ? 'Guardando…' : 'Guardar'}</button>
+              </div>
+            </div>
+          </div>
         </div>
       )}
     </div>
@@ -446,6 +525,17 @@ const btnStyle: React.CSSProperties = {
   padding:'6px 12px', borderRadius:4, cursor:'pointer', fontSize:12,
   border:'1px solid var(--border)', background:'var(--secondary)',
   color:'var(--foreground)',
+}
+
+const labelStyle: React.CSSProperties = {
+  display:'flex', flexDirection:'column', gap:4, fontSize:11,
+  color:'var(--muted-foreground)', fontWeight:600,
+}
+
+const inputStyle: React.CSSProperties = {
+  width:'100%', padding:'8px 10px', borderRadius:6,
+  border:'1px solid var(--border)', background:'var(--input)',
+  color:'var(--foreground)', fontSize:12,
 }
 
 const actionBtn: React.CSSProperties = {
