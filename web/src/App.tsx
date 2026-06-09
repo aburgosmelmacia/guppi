@@ -14,6 +14,7 @@ import { StatusBar } from './components/StatusBar'
 import { Settings } from './components/Settings'
 import { HelpModal } from './components/HelpModal'
 import { HermesCopilotPanel } from './components/HermesCopilotPanel'
+import { MaintenancePanel } from './components/MaintenancePanel'
 import { Login } from './components/Login'
 import { Setup } from './components/Setup'
 import { TrustCertificate } from './components/TrustCertificate'
@@ -28,9 +29,10 @@ import { usePreferencesProvider, usePreferences, PreferencesContext } from './ho
 import { useAuth } from './hooks/useAuth'
 import { applyTheme } from './theme'
 
-type View = 'overview' | 'session' | 'settings' | 'setup' | 'split' | 'tasks' | 'triaje' | 'fullscreen' | 'maintenance'
+type View = 'overview' | 'session' | 'settings' | 'setup' | 'split' | 'tasks' | 'triaje' | 'fullscreen'
 
-const MAINTENANCE_SESSION = 'melmacia-dev-mantenimiento'
+const MAINTENANCE_PREFIX = 'melmacia-dev-mantenimiento'
+function isMaintenanceSessionName(name: string): boolean { return name === MAINTENANCE_PREFIX || name.startsWith(MAINTENANCE_PREFIX + '-') }
 
 function getViewFromPath(): { view: View; sessionKey: string | null } {
   if (window.location.pathname === '/settings') {
@@ -47,9 +49,6 @@ function getViewFromPath(): { view: View; sessionKey: string | null } {
   }
   if (window.location.pathname === '/triaje-view') {
     return { view: 'triaje', sessionKey: null }
-  }
-  if (window.location.pathname === '/maintenance') {
-    return { view: 'maintenance', sessionKey: null }
   }
   // /session/<host>/<name> or /session/<name> (backward compat)
   const hostMatch = window.location.pathname.match(/^\/session\/([^/]+)\/(.+)$/)
@@ -89,11 +88,13 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
   const [terminalFullscreen, setTerminalFullscreen] = useState(false)
   const [helpOpen, setHelpOpen] = useState(false)
   const [hermesOpen, setHermesOpen] = useState(false)
+  const [maintenanceOpen, setMaintenanceOpen] = useState(false)
+  const [selectedMaintenanceSession, setSelectedMaintenanceSession] = useState('')
   const [focusSessionName, setFocusSessionName] = useState('')
   const pendingSessionRef = useRef<string | null>(null)
   const { prefs, updatePrefs } = usePreferences()
-  const visibleSessions = useMemo(() => sessions.filter(s => s.name !== MAINTENANCE_SESSION), [sessions])
-  const visibleToolEvents = useMemo(() => allToolEvents.filter(e => e.session !== MAINTENANCE_SESSION), [allToolEvents])
+  const visibleSessions = useMemo(() => sessions.filter(s => !isMaintenanceSessionName(s.name)), [sessions])
+  const visibleToolEvents = useMemo(() => allToolEvents.filter(e => !isMaintenanceSessionName(e.session)), [allToolEvents])
 
   // Auto-lock: idle detection + optional background accelerator
   const lastActivityRef = useRef<number>(Date.now())
@@ -168,8 +169,6 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
       path = '/tasks'
     } else if (view === 'triaje') {
       path = '/triaje-view'
-    } else if (view === 'maintenance') {
-      path = '/maintenance'
     } else if (sessKey) {
       const { host, name } = parseSessionKey(sessKey)
       if (host) {
@@ -433,23 +432,37 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
     navigateTo(null, 'fullscreen')
   }, [navigateTo, refresh, sessions])
 
-  const openMaintenanceSession = useCallback(async () => {
-    try {
-      if (!sessions.some(s => s.name === MAINTENANCE_SESSION)) {
-        const res = await fetch('/api/session/new', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ name: MAINTENANCE_SESSION }),
-        })
-        if (!res.ok) throw new Error(await res.text())
-        await refresh()
-      }
-      navigateTo(null, 'maintenance')
-      setTimeout(() => refocusTerminal(), 250)
-    } catch (e: any) {
-      alert(e.message || 'No se pudo abrir mantenimiento')
-    }
-  }, [navigateTo, refresh, sessions, refocusTerminal])
+  const openMaintenancePanel = useCallback(() => {
+    const current = sessions.find(s => isMaintenanceSessionName(s.name))
+    if (current && !selectedMaintenanceSession) setSelectedMaintenanceSession(current.name)
+    setMaintenanceOpen(true)
+  }, [sessions, selectedMaintenanceSession])
+
+  const createMaintenanceSession = useCallback(async (objective: string): Promise<string> => {
+    const suffix = new Date().toISOString().replace(/[-:.TZ]/g, '').slice(0, 14)
+    const sessionName = `${MAINTENANCE_PREFIX}-${suffix}`
+    const prompt = `Estamos trabajando en mantenimiento de melmacia-dev.
+
+Objetivo concreto:
+${objective.trim()}
+
+Reglas:
+- Trabaja en /home/alberto/repos/guppi salvo que el objetivo indique otra cosa.
+- Si afecta a la sección Triaje, recuerda que Triaje es una sección interna de melmacia-dev.
+- Mantén melmacia-dev solo accesible vía Tailscale.
+- Para cambios web/UI, valida visualmente además de ejecutar build/tests cuando aplique.
+- Sé conciso, confirma el plan y ejecuta los cambios en esta sesión Pi.`
+    const res = await fetch('/api/session/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ task_id: sessionName, workspace: sessionName, title: `Mantenimiento melmacia-dev: ${objective.slice(0, 80)}`, body: prompt }),
+    })
+    if (!res.ok) throw new Error(await res.text())
+    await refresh()
+    setSelectedMaintenanceSession(sessionName)
+    setMaintenanceOpen(true)
+    return sessionName
+  }, [refresh])
 
   const handleCreateSession = useCallback(async (name: string, hostId?: string) => {
     setNewSessionModalOpen(false)
@@ -651,7 +664,7 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
       {/* TopBar - full width */}
       {(!terminalFullscreen || !prefs.fullscreen_hide_alerts) && (
         <TopBar
-          currentView={currentView}
+          currentView={maintenanceOpen ? 'maintenance' : currentView}
           currentTheme={prefs.theme}
           sidebarCollapsed={sidebarCollapsed}
           onToggleCollapse={() => setSidebarCollapsed(c => !c)}
@@ -664,7 +677,7 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
           onFocus={() => { setFullscreenTabIdx(0); navigateTo(null, 'fullscreen') }}
           onTasks={() => navigateTo(null, 'tasks')}
           onTriaje={() => navigateTo(null, 'triaje')}
-          onMaintenance={openMaintenanceSession}
+          onMaintenance={openMaintenancePanel}
           onThemeToggle={() => {
             const next = prefs.theme === 'light' ? 'dark' : 'light'
             applyTheme(next, prefs.custom_theme)
@@ -696,7 +709,7 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
           />
         )}
         <div className="flex-1 flex flex-col overflow-hidden relative">
-          {!hermesOpen && currentView !== 'settings' && currentView !== 'setup' && currentView !== 'maintenance' && (
+          {!hermesOpen && !maintenanceOpen && currentView !== 'settings' && currentView !== 'setup' && (
             <button
               onClick={() => setHermesOpen(true)}
               title="Abrir Copilot"
@@ -732,10 +745,6 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
               getSessionEvents={getSessionEvents}
               getSessionActivity={getSessionActivity}
             />
-          ) : currentView === 'maintenance' ? (
-            <div ref={terminalContainerRef} className="flex-1 flex flex-col overflow-hidden">
-              <Terminal sessionName={MAINTENANCE_SESSION} fullscreen={terminalFullscreen} onToggleFullscreen={toggleFullscreen} />
-            </div>
           ) : currentView === 'setup' ? (
             <Setup onComplete={() => navigateTo(null)} />
           ) : currentView === 'settings' ? (
@@ -762,6 +771,15 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
             />
           )}
         </div>
+        <MaintenancePanel
+          open={maintenanceOpen}
+          sessions={sessions}
+          selectedSession={selectedMaintenanceSession}
+          prefix={MAINTENANCE_PREFIX}
+          onSelectSession={setSelectedMaintenanceSession}
+          onCreateSession={createMaintenanceSession}
+          onClose={() => setMaintenanceOpen(false)}
+        />
         <HermesCopilotPanel
           open={hermesOpen}
           currentSessionName={hermesSessionName}
