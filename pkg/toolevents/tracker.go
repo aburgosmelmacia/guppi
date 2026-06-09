@@ -12,10 +12,11 @@ import (
 type Tool string
 
 const (
-	ToolClaude  Tool = "claude"
-	ToolCodex   Tool = "codex"
-	ToolCopilot Tool = "copilot"
+	ToolClaude   Tool = "claude"
+	ToolCodex    Tool = "codex"
+	ToolCopilot  Tool = "copilot"
 	ToolOpenCode Tool = "opencode"
+	ToolPi       Tool = "pi"
 )
 
 // Status represents the current state of an agent

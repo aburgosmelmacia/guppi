@@ -2,6 +2,8 @@
 
 @import url('https://fonts.googleapis.com/css2?family=VT323&family=Space+Mono:wght@400;700&family=JetBrains+Mono:wght@400;700&family=Inter:wght@400;500;600;700&display=swap');
 
+@plugin "@tailwindcss/typography";
+
 :root {
   /* Retro CRT Blue Theme */
   --background: oklch(0.08 0.02 250);

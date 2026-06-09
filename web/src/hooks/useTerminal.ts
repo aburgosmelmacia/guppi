@@ -1,14 +1,39 @@
-import { useRef, useCallback, useState } from 'react'
+import { useRef, useCallback, useState, useEffect } from 'react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { WebLinksAddon } from '@xterm/addon-web-links'
-import { ClipboardAddon, type IClipboardProvider, type ClipboardSelectionType } from '@xterm/addon-clipboard'
 import { usePreferences } from './usePreferences'
 import { getXtermTheme } from '../theme'
 import '@xterm/xterm/css/xterm.css'
 
 // Monotonically increasing ID to track which connection is "current"
 let nextConnId = 0
+
+// Upload a file via guppi's upload API and insert the path into the terminal
+export async function uploadFile(file: File, ws: WebSocket | null): Promise<void> {
+  const form = new FormData()
+  form.append('file', file)
+  try {
+    const res = await fetch('/api/upload', { method: 'POST', body: form })
+    if (!res.ok) {
+      console.error('GUPPI UPLOAD: HTTP', res.status, res.statusText)
+      return
+    }
+    const data = await res.json()
+    if (!data.path) {
+      console.error('GUPPI UPLOAD: no path in response', data)
+      return
+    }
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      console.warn('GUPPI UPLOAD: WS not open, cannot send path to terminal')
+      return
+    }
+    const text = (file.type.startsWith('image/') ? data.path : '"' + data.path + '"') + ' '
+    ws.send(new TextEncoder().encode(text))
+  } catch (err) {
+    console.error('GUPPI UPLOAD: network error', err)
+  }
+}
 
 // Pending clipboard text to write on the next user interaction.
 // Clipboard API requires user activation; OSC 52 and selection events arrive
@@ -73,18 +98,6 @@ function requestClipboardPermission(): void {
   navigator.permissions?.query({ name: 'clipboard-write' as PermissionName }).catch(() => {})
 }
 
-// Custom clipboard provider that uses the fallback copy for OSC 52 writes
-const clipboardProvider: IClipboardProvider = {
-  readText(selection: ClipboardSelectionType): Promise<string> {
-    if (selection !== 'c') return Promise.resolve('')
-    return navigator.clipboard?.readText?.() ?? Promise.resolve('')
-  },
-  writeText(selection: ClipboardSelectionType, text: string): Promise<void> {
-    if (selection !== 'c') return Promise.resolve()
-    return copyToClipboard(text)
-  },
-}
-
 export function useTerminal(sessionName: string, hostId?: string) {
   const termRef = useRef<Terminal | null>(null)
   const fitAddonRef = useRef<FitAddon | null>(null)
@@ -141,7 +154,6 @@ export function useTerminal(sessionName: string, hostId?: string) {
     const fitAddon = new FitAddon()
     term.loadAddon(fitAddon)
     term.loadAddon(new WebLinksAddon())
-    term.loadAddon(new ClipboardAddon(undefined, clipboardProvider))
 
     termRef.current = term
     fitAddonRef.current = fitAddon
@@ -171,6 +183,23 @@ export function useTerminal(sessionName: string, hostId?: string) {
           return false
         }
       }
+      // Let Alt+Arrow pass through for tab navigation
+      if (e.type === 'keydown' && e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
+        const key = e.key.toLowerCase()
+        if (key === 'arrowright' || key === 'arrowleft') {
+          return false
+        }
+      }
+      // Let Alt+1..9 pass through for direct tab access
+      if (e.type === 'keydown' && e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
+        const key = e.key.toLowerCase()
+        if (key >= '1' && key <= '9') {
+          return false
+        }
+      }
+      // Shift+Enter → send CSI u escape sequence for multi-line input.
+      // Using native DOM listener because attachCustomKeyEventHandler
+      // may not fire before xterm.js processes Shift+Enter internally.
       if ((e.metaKey || e.ctrlKey) && e.key === 'c' && e.type === 'keydown') {
         const selection = term.getSelection()
         if (selection) {
@@ -203,10 +232,85 @@ export function useTerminal(sessionName: string, hostId?: string) {
     container.addEventListener('mousedown', flushPendingClipboard, true)
     container.addEventListener('keydown', flushPendingClipboard, true)
 
-    // Suppress browser's native context menu so right-click passes through to tmux
+        // Suppress browser's native context menu so right-click passes through to tmux
     container.addEventListener('contextmenu', (e) => {
       e.preventDefault()
     })
+
+    // Shift+Enter → send CSI u escape sequence for multi-line input.
+    // Uses native DOM listener on the container to intercept before xterm.js.
+    const onShiftEnter = (e: KeyboardEvent) => {
+      if (e.key !== 'Enter' || !e.shiftKey) return
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      const ws = wsRef.current
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(new TextEncoder().encode('\x1b[13;2u'))
+      }
+    }
+    container.addEventListener('keydown', onShiftEnter, true)
+    ;(term as any).__shiftEnterHandler = onShiftEnter
+
+    // Image paste: intercept paste at document level only when clipboard
+    // contains an image (no text). Text paste is left to xterm.js's built-in
+    // handler, which works reliably across all platforms.
+    const onDocPaste = (e: ClipboardEvent) => {
+      if (!container.contains(e.target as Node)) return
+
+      // If clipboard has text, let xterm.js handle it natively
+      const text = e.clipboardData?.getData('text/plain')
+      if (text) return
+
+      // No text — must be an image. Handle it ourselves.
+      e.preventDefault()
+      e.stopImmediatePropagation()
+
+      const ws = wsRef.current
+      if (!ws || ws.readyState !== WebSocket.OPEN) return
+
+      // No text in clipboard — try image paste
+      // On this platform, clipboardData.items may be empty for images.
+      // Try navigator.clipboard.read() first (reads all clipboard content).
+      if (navigator.clipboard?.read) {
+        navigator.clipboard.read().then(async (clipItems) => {
+          for (const ci of clipItems) {
+            for (const type of ci.types) {
+              if (type.startsWith('image/')) {
+                const blob = await ci.getType(type)
+                const ext = type.split('/')[1] || 'png'
+                const file = new File([blob], `clipboard-${Date.now()}.${ext}`, { type })
+                uploadFile(file, wsRef.current)
+                return
+              }
+            }
+          }
+          console.warn('GUPPI PASTE: clipboard.read() found no images')
+        }).catch((err) => {
+          console.error('GUPPI PASTE: clipboard.read() failed', err)
+          // Fall through to clipboardData.items
+          tryClipboardDataItems()
+        })
+      } else {
+        tryClipboardDataItems()
+      }
+
+      function tryClipboardDataItems() {
+        const items = e.clipboardData?.items
+        if (items) {
+          for (let i = 0; i < items.length; i++) {
+            const item = items[i]
+            if (item.type.startsWith('image/')) {
+              const file = item.getAsFile()
+              if (file) {
+                uploadFile(file, wsRef.current)
+              }
+            }
+          }
+        }
+      }
+    }
+    document.addEventListener('paste', onDocPaste, true)
+    ;(term as any).__docPasteHandler = onDocPaste
 
     // Fit terminal to container — retry a few times to handle layout settling
     const doFit = () => {
@@ -242,12 +346,18 @@ export function useTerminal(sessionName: string, hostId?: string) {
       setTermConnected(true)
     }
 
+    // After the initial history dump settles, scroll to bottom.
+    // This prevents the long "scroll from old to new" animation.
+    let initialScrollDone = false
+    const scrollToBottom = () => { if (!initialScrollDone) { initialScrollDone = true; term.scrollToBottom() } }
+    const scrollTimer = setTimeout(scrollToBottom, 500)
     ws.onmessage = (evt) => {
       if (evt.data instanceof ArrayBuffer) {
         term.write(new Uint8Array(evt.data))
       } else {
         term.write(evt.data)
       }
+      if (!initialScrollDone) { clearTimeout(scrollTimer); setTimeout(scrollToBottom, 200) }
     }
 
     ws.onclose = () => {
@@ -282,11 +392,13 @@ export function useTerminal(sessionName: string, hostId?: string) {
       console.error(`Terminal WS error: session ${sessionName}`, err)
     }
 
-    // Forward keystrokes as binary messages
+    // Forward keystrokes as binary messages.
+    // Replace newlines with CSI u Shift+Enter for multi-line input in pi.
     term.onData((data) => {
       if (ws.readyState === WebSocket.OPEN) {
+        const processed = data.includes('\n') ? data.replace(/\r?\n/g, '\x1b[13;2u') : data
         const encoder = new TextEncoder()
-        ws.send(encoder.encode(data))
+        ws.send(encoder.encode(processed))
       }
     })
 
@@ -296,6 +408,24 @@ export function useTerminal(sessionName: string, hostId?: string) {
         ws.send(JSON.stringify({ type: 'resize', cols, rows }))
       }
     })
+
+    // Drag & drop file upload
+    containerRef.current = container
+    const dropHandler = (e: DragEvent) => {
+      if (!container.contains(e.target as Node)) return
+      e.preventDefault()
+      const file = e.dataTransfer?.files?.[0]
+      if (!file) return
+      const form = new FormData()
+      form.append('file', file)
+      uploadFile(file, ws)
+    }
+    const dragOverHandler = (e: DragEvent) => {
+      if (container.contains(e.target as Node)) e.preventDefault()
+    }
+    document.addEventListener('dragover', dragOverHandler, true)
+    document.addEventListener('drop', dropHandler, true)
+    ;(term as any).__dragHandlers = { dragOverHandler, dropHandler }
   }, [sessionName, hostId, cleanupWs, prefs.theme, prefs.terminal.font_size, prefs.terminal.font_family, prefs.terminal.scrollback])
 
   const disconnect = useCallback(() => {
@@ -307,6 +437,18 @@ export function useTerminal(sessionName: string, hostId?: string) {
     }
     cleanupWs()
     if (termRef.current) {
+      // Cleanup drag handlers
+      const handlers = (termRef.current as any).__dragHandlers
+      if (handlers) {
+        document.removeEventListener('dragover', handlers.dragOverHandler, true)
+        document.removeEventListener('drop', handlers.dropHandler, true)
+      }
+      // Cleanup paste handler
+      const pasteH = (termRef.current as any).__docPasteHandler
+      if (pasteH) document.removeEventListener('paste', pasteH, true)
+      // Cleanup shift+enter handler
+      const seH = (termRef.current as any).__shiftEnterHandler
+      if (seH) containerRef.current?.removeEventListener('keydown', seH, true)
       termRef.current.dispose()
       termRef.current = null
     }
@@ -326,6 +468,15 @@ export function useTerminal(sessionName: string, hostId?: string) {
   const focus = useCallback(() => {
     termRef.current?.focus()
   }, [])
+
+  // Update terminal theme when preferences change (e.g. dark/light toggle)
+  useEffect(() => {
+    if (termRef.current) {
+      const newTheme = getXtermTheme(prefs.theme)
+      termRef.current.options.theme = newTheme
+      termRef.current.refresh(0, termRef.current.rows - 1)
+    }
+  }, [prefs.theme])
 
   return { termRef, connect, disconnect, fit, focus, termConnected }
 }

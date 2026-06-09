@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/sirupsen/logrus"
@@ -130,7 +131,9 @@ func Execute(ctx context.Context, c *cli.Command) error {
 		logrus.WithError(err).Warn("failed to load VAPID keys, push notifications will be unavailable")
 	} else {
 		pushKeys = vapidKeys
-		pushStore = webpush.NewStore()
+		home, _ := os.UserHomeDir()
+		pushStorePath := filepath.Join(home, ".config", "guppi", "push-subscriptions.json")
+		pushStore = webpush.NewStore(pushStorePath)
 		pushSender := webpush.NewSender(pushKeys, pushStore, tracker)
 		go pushSender.Run(ctx)
 	}
@@ -199,9 +202,12 @@ func Execute(ctx context.Context, c *cli.Command) error {
 	}
 
 	// Initialize TLS
+	host := os.Getenv("GUPPI_HOST")
 	opts := &server.Options{
 		Port:            int(c.Int("port")),
+		Host:            host,
 		SocketPath:      c.String("socket"),
+		NotionToken:     os.Getenv("NOTION_TOKEN"),
 		Client:          client,
 		StateMgr:        stateMgr,
 		Tracker:         tracker,

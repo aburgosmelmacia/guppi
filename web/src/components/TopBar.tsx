@@ -6,11 +6,20 @@ import { cn } from '../lib/utils'
 
 interface TopBarProps {
   currentView: string
+  currentTheme?: string
   sidebarCollapsed: boolean
   onToggleCollapse: () => void
   onOverview: () => void
   onSettings: () => void
   onNewSession?: () => void
+  onNewTask?: () => void
+  onNewTaskSession?: () => void
+  onSplit?: () => void
+  onFocus?: () => void
+  onTasks?: () => void
+  onTriaje?: () => void
+  onMaintenance?: () => void
+  onThemeToggle?: () => void
   events: ToolEvent[]
   connected: boolean | null
   onJumpToSession: (session: string, windowIndex?: number, pane?: string) => void
@@ -25,11 +34,20 @@ function formatPane(pane?: string): string {
 
 export function TopBar({
   currentView,
+  currentTheme,
   sidebarCollapsed,
   onToggleCollapse,
   onOverview,
   onSettings,
   onNewSession,
+  onNewTask,
+  onNewTaskSession,
+  onSplit,
+  onFocus,
+  onTasks,
+  onTriaje,
+  onMaintenance,
+  onThemeToggle,
   events,
   connected,
   onJumpToSession,
@@ -38,8 +56,28 @@ export function TopBar({
 }: TopBarProps) {
   const actionable = events.filter(e => e.status === 'waiting' || e.status === 'error')
   const [expanded, setExpanded] = useState<string | null>(null)
+  const [createOpen, setCreateOpen] = useState(false)
+  const [createMenuPos, setCreateMenuPos] = useState<{ left: number; top: number }>({ left: 0, top: 0 })
   const { prefs } = usePreferences()
   const dismissTimers = useRef<Map<string, number>>(new Map())
+  const createButtonRef = useRef<HTMLButtonElement>(null)
+
+  useEffect(() => {
+    if (!createOpen) return
+    const close = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null
+      if (target?.closest?.('[data-create-menu]')) return
+      setCreateOpen(false)
+    }
+    window.addEventListener('mousedown', close, true)
+    return () => window.removeEventListener('mousedown', close, true)
+  }, [createOpen])
+
+  const toggleCreateMenu = () => {
+    const rect = createButtonRef.current?.getBoundingClientRect()
+    if (rect) setCreateMenuPos({ left: rect.left, top: rect.bottom + 6 })
+    setCreateOpen(o => !o)
+  }
 
   // Auto-dismiss completed events after configured seconds
   useEffect(() => {
@@ -68,21 +106,125 @@ export function TopBar({
       {/* Left: Logo + alerts */}
       <div className="flex items-center gap-4 flex-1 overflow-hidden">
         <div className="flex items-center gap-2 cursor-pointer shrink-0" onClick={onOverview}>
-          <img src="/icon-192.png" alt="guppi" width="22" height="22" className="rounded-sm" />
-          <span className="font-mono text-sm font-bold text-[#7dd3fc]">GUPPI</span>
+          <img src={currentTheme === 'light' ? "/icon-light.png" : "/icon-192.png"} alt="MelmacIA" width="22" height="22" className="rounded-sm" />
+          <span className="font-mono text-sm font-bold text-[#7dd3fc]">Melmacia Dev</span>
         </div>
 
         {/* New session + collapse sidebar */}
         <div className="flex items-center gap-1 shrink-0">
-          <button
-            onClick={() => onNewSession?.()}
-            title="New session"
-            className="p-1.5 rounded hover:bg-accent text-foreground transition-colors"
-          >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" />
-            </svg>
-          </button>
+          <div className="relative" data-create-menu>
+            <button
+              ref={createButtonRef}
+              onClick={toggleCreateMenu}
+              title="Crear"
+              className="p-1.5 rounded hover:bg-accent text-foreground transition-colors"
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" />
+              </svg>
+            </button>
+            {createOpen && (
+              <div data-create-menu
+                className="fixed z-[10000] min-w-[230px] bg-card border border-border rounded-lg shadow-xl py-1 text-xs font-normal"
+                style={{ left: createMenuPos.left, top: createMenuPos.top }}>
+                <button className="w-full text-left px-3 py-2 hover:bg-accent text-foreground" onClick={() => { setCreateOpen(false); onNewSession?.() }}>
+                  Crear sesión directa
+                </button>
+                <button className="w-full text-left px-3 py-2 hover:bg-accent text-foreground" onClick={() => { setCreateOpen(false); onNewTask?.() }}>
+                  Crear tarea
+                </button>
+                <button className="w-full text-left px-3 py-2 hover:bg-accent text-foreground" onClick={() => { setCreateOpen(false); onNewTaskSession?.() }}>
+                  Crear tarea y ejecutar sesión
+                </button>
+              </div>
+            )}
+          </div>
+          {onSplit && (
+            <button
+              onClick={() => onSplit()}
+              title="Vista de pestañas"
+              className="p-1.5 rounded hover:bg-accent text-foreground transition-colors flex items-center gap-1"
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M8 2h8l2 2H6l2-2z" /><rect x="2" y="4" width="20" height="16" rx="2" /><line x1="6" y1="4" x2="6" y2="20" /><line x1="18" y1="4" x2="18" y2="20" />
+              </svg>
+              <span className="hidden sm:inline text-xs">Tabs</span>
+            </button>
+          )}
+          {onFocus && (
+            <button
+              onClick={() => onFocus()}
+              title="Focus"
+              className={cn(
+                'p-1.5 rounded transition-colors flex items-center gap-1',
+                currentView === 'fullscreen'
+                  ? 'bg-accent text-primary'
+                  : 'hover:bg-accent text-foreground',
+              )}
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M8 3H5a2 2 0 0 0-2 2v3" />
+                <path d="M16 3h3a2 2 0 0 1 2 2v3" />
+                <path d="M8 21H5a2 2 0 0 1-2-2v-3" />
+                <path d="M16 21h3a2 2 0 0 0 2-2v-3" />
+                <circle cx="12" cy="12" r="3" />
+              </svg>
+              <span className="hidden sm:inline text-xs">Focus</span>
+            </button>
+          )}
+          {onTasks && (
+            <button
+              onClick={() => onTasks()}
+              title="Tasks"
+              className={cn(
+                'p-1.5 rounded transition-colors flex items-center gap-1',
+                currentView === 'tasks'
+                  ? 'bg-accent text-primary'
+                  : 'hover:bg-accent text-foreground',
+              )}
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M9 11l3 3L22 4" /><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" />
+              </svg>
+              <span className="hidden sm:inline text-xs">Tareas</span>
+            </button>
+          )}
+          {onTriaje && (
+            <button
+              onClick={() => onTriaje()}
+              title="Triaje"
+              className={cn(
+                'p-1.5 rounded transition-colors flex items-center gap-1',
+                currentView === 'triaje'
+                  ? 'bg-accent text-primary'
+                  : 'hover:bg-accent text-foreground',
+              )}
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M21 15a4 4 0 0 1-4 4H7l-4 4V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z" />
+                <path d="M8 9h8" /><path d="M8 13h5" />
+              </svg>
+              <span className="hidden sm:inline text-xs">Triaje</span>
+            </button>
+          )}
+          {onMaintenance && (
+            <button
+              onClick={() => onMaintenance()}
+              title="Mantenimiento de melmacia-dev"
+              className={cn(
+                'p-1.5 rounded transition-colors flex items-center gap-1',
+                currentView === 'maintenance'
+                  ? 'bg-accent text-primary'
+                  : 'hover:bg-accent text-foreground',
+              )}
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M12 20h9" />
+                <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
+              </svg>
+              <span className="hidden sm:inline text-xs">Mantenimiento</span>
+            </button>
+          )}
           <button
             onClick={onToggleCollapse}
             title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
@@ -180,6 +322,19 @@ export function TopBar({
             {connected === true ? 'CONNECTED' : connected === false ? 'RECONNECTING' : 'CONNECTING'}
           </span>
         </div>
+        <button
+          onClick={onThemeToggle}
+          title="Toggle light/dark mode"
+          className="p-1.5 rounded hover:bg-accent text-foreground transition-colors"
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            {currentTheme === 'light' ? (
+              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+            ) : (
+              <><circle cx="12" cy="12" r="5" /><line x1="12" y1="1" x2="12" y2="3" /><line x1="12" y1="21" x2="12" y2="23" /><line x1="4.22" y1="4.22" x2="5.64" y2="5.64" /><line x1="18.36" y1="18.36" x2="19.78" y2="19.78" /><line x1="1" y1="12" x2="3" y2="12" /><line x1="21" y1="12" x2="23" y2="12" /><line x1="4.22" y1="19.78" x2="5.64" y2="18.36" /><line x1="18.36" y1="5.64" x2="19.78" y2="4.22" /></>
+            )}
+          </svg>
+        </button>
         <button
           onClick={onSettings}
           title="Settings"

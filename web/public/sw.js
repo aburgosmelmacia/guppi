@@ -1,0 +1,4 @@
+self.addEventListener('push',function(e){if(!e.data)return;try{var t=e.data.json(),n=t.title||'guppi';e.waitUntil(self.registration.showNotification(n,{body:t.body||'',icon:'/favicon-32.png',badge:'/favicon-32.png',tag:'guppi-'+(t.session||'default'),data:{url:'/',session:t.session,window:t.window,tool:t.tool,status:t.status},vibrate:[200,100,200]}))}catch(e){}});
+self.addEventListener('notificationclick',function(e){e.notification.close();var t=e.notification.data&&e.notification.data.url||'/';e.waitUntil(clients.matchAll({type:'window',includeUncontrolled:!0}).then(function(n){for(var o=0;o<n.length;o++){if(n[o].url.includes(t)&&'focus'in n[o])return n[o].focus()}if(clients.openWindow)return clients.openWindow(t)}))});
+self.addEventListener('install',function(){self.skipWaiting()});
+self.addEventListener('activate',function(e){e.waitUntil(clients.claim())});

@@ -176,12 +176,26 @@ func (d *Detector) detect() {
 	d.mu.Lock()
 	for key := range d.seen {
 		if !stillPresent[key] {
+			tool := d.seen[key]
 			d.log.WithFields(logrus.Fields{
 				"session": key.Session,
 				"window":  key.Window,
 				"pane":    key.Pane,
 			}).Debug("agent no longer detected in pane")
 			delete(d.seen, key)
+
+			// Emit completed event for auto-detected agents that exited
+			d.tracker.Record(&Event{
+				Tool:         tool,
+				Status:       StatusCompleted,
+				Host:         d.hostID,
+				HostName:     d.hostName,
+				Session:      key.Session,
+				Window:       key.Window,
+				Pane:         key.Pane,
+				Message:      "auto-cleared: agent process exited",
+				AutoDetected: true,
+			})
 		}
 	}
 	d.mu.Unlock()

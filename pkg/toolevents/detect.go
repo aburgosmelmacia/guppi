@@ -49,6 +49,15 @@ var agentPatterns = []agentPattern{
 			return matchBinaryName(args, "opencode")
 		},
 	},
+	{
+		tool: ToolPi,
+		match: func(args []string) bool {
+			if matchBinaryName(args, "pi") {
+				return true
+			}
+			return matchNodeScript(args, "pi")
+		},
+	},
 }
 
 // matchBinaryName checks if the first arg (the binary) has the given base name.

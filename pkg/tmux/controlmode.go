@@ -19,6 +19,10 @@ const (
 	// controlSessionName is the tmux session used for the control mode client
 	controlSessionName = "guppi-ctrl"
 
+	// hiddenHermesSessionPrefix identifies tmux sessions used by background Hermes runners.
+	// They are intentionally hidden from Melmacia Dev session lists.
+	hiddenHermesSessionPrefix = "guppi-hermes-"
+
 	// maxBackoff caps the reconnect backoff duration
 	maxBackoff = 30 * time.Second
 )
@@ -27,6 +31,16 @@ const (
 // filtered from session listings.
 func ControlSessionName() string {
 	return controlSessionName
+}
+
+// HiddenHermesSessionPrefix returns the reserved prefix for hidden Hermes tmux sessions.
+func HiddenHermesSessionPrefix() string {
+	return hiddenHermesSessionPrefix
+}
+
+// IsHiddenSession reports whether a tmux session should be hidden from Melmacia Dev UI.
+func IsHiddenSession(name string) bool {
+	return name == controlSessionName || strings.HasPrefix(name, hiddenHermesSessionPrefix)
 }
 
 // Notification represents a parsed control mode notification

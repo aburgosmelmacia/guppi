@@ -33,13 +33,20 @@ type resizeMsg struct {
 	Rows uint16 `json:"rows"`
 }
 
-// HandleSession handles a WebSocket connection for an entire tmux session via PTY.
-// Query params: name=<session>, cols=<cols>, rows=<rows>
+// HandleSession handles a WebSocket connection for a tmux session or window via PTY.
+// Query params: name=<session>[, window=<index>][, cols=<cols>][, rows=<rows>]
 func (h *PTYTerminalHandler) HandleSession(w http.ResponseWriter, r *http.Request) {
 	sessionName := r.URL.Query().Get("name")
 	if sessionName == "" {
 		http.Error(w, "missing session name", http.StatusBadRequest)
 		return
+	}
+
+	// Optional: connect to a specific window instead of the whole session
+	windowIdx := r.URL.Query().Get("window")
+	target := sessionName
+	if windowIdx != "" {
+		target = sessionName + ":" + windowIdx
 	}
 
 	cols, _ := strconv.ParseUint(r.URL.Query().Get("cols"), 10, 16)
@@ -58,11 +65,11 @@ func (h *PTYTerminalHandler) HandleSession(w http.ResponseWriter, r *http.Reques
 	}
 	defer conn.Close()
 
-	log := logrus.WithField("session", sessionName)
+	log := logrus.WithField("session", target)
 	log.Info("session ws client connected")
 
 	// Spawn tmux attach in a PTY
-	ptySess, err := tmux.NewPTYSession(h.tmuxPath, sessionName, uint16(cols), uint16(rows))
+	ptySess, err := tmux.NewPTYSession(h.tmuxPath, target, uint16(cols), uint16(rows))
 	if err != nil {
 		log.WithError(err).Error("failed to start PTY session")
 		conn.WriteMessage(websocket.TextMessage, []byte("\r\n[guppi: failed to attach to session]\r\n"))
@@ -71,6 +78,10 @@ func (h *PTYTerminalHandler) HandleSession(w http.ResponseWriter, r *http.Reques
 	defer ptySess.Close()
 
 	// Read goroutine: PTY → WebSocket (binary messages)
+	// Forward everything immediately — no settle period discard.
+	// The initial screen draw from attach-session is the content the user needs
+	// to see; discarding it left the browser terminal blank until a resize event
+	// forced SIGWINCH and a redraw.
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -80,7 +91,6 @@ func (h *PTYTerminalHandler) HandleSession(w http.ResponseWriter, r *http.Reques
 			if err != nil {
 				return
 			}
-			// Track activity
 			if h.activityTracker != nil {
 				h.activityTracker.Record(sessionName, n)
 			}

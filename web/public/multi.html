@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>guppi · multi</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/css/xterm.min.css">
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { background: #0d1117; color: #c9d1d9; font-family: system-ui, sans-serif; overflow: hidden; height: 100vh; display: flex; flex-direction: column; }
+  #toolbar { display: flex; align-items: center; gap: 8px; padding: 6px 12px; background: #161b22; border-bottom: 1px solid #30363d; flex-shrink: 0; flex-wrap: wrap; }
+  #toolbar h1 { font-size: 14px; font-weight: 600; color: #8b949e; margin-right: 8px; }
+  #toolbar button { background: #21262d; border: 1px solid #30363d; color: #c9d1d9; padding: 4px 10px; border-radius: 4px; cursor: pointer; font-size: 12px; white-space: nowrap; }
+  #toolbar button:hover { background: #30363d; }
+  .badge { font-size: 11px; padding: 2px 6px; border-radius: 3px; background: #21262d; color: #8b949e; }
+  #grid { flex: 1; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr; gap: 4px; padding: 4px; min-height: 0; }
+  .panel { background: #0d1117; border: 1px solid #21262d; border-radius: 4px; display: flex; flex-direction: column; overflow: hidden; min-height: 0; }
+  .panel.active { border-color: #58a6ff; }
+  .panel-header { display: flex; align-items: center; justify-content: space-between; padding: 3px 8px; background: #161b22; font-size: 11px; color: #8b949e; user-select: none; flex-shrink: 0; }
+  .panel-header .name { font-weight: 600; color: #c9d1d9; }
+  .panel-header .status { font-size: 10px; color: #484f58; margin-left: 6px; }
+  .panel-header .close { cursor: pointer; padding: 0 4px; color: #484f58; font-size: 13px; }
+  .panel-header .close:hover { color: #f85149; }
+  .panel-body { flex: 1; min-height: 0; position: relative; }
+  .panel-terminal { height: 100%; padding: 2px; }
+  .panel-terminal .xterm { height: 100%; padding: 4px; }
+  .panel-terminal .xterm-viewport { scrollbar-width: thin; }
+  .panel-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; color: #484f58; font-size: 13px; cursor: pointer; gap: 8px; z-index: 2; }
+  .panel-empty:hover { color: #8b949e; background: rgba(22,27,34,0.5); }
+  .panel-empty .key { font-size: 10px; color: #30363d; }
+  .panel-error { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #f85149; font-size: 12px; z-index: 2; background: rgba(13,17,23,0.85); }
+  #session-picker { display: none; position: fixed; top: 42px; right: 12px; background: #161b22; border: 1px solid #30363d; border-radius: 6px; padding: 8px; min-width: 220px; z-index: 100; max-height: 60vh; overflow-y: auto; font-size: 13px; box-shadow: 0 8px 24px rgba(0,0,0,0.4); }
+  #session-picker .title { color: #8b949e; margin-bottom: 6px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; }
+  #session-picker button { display: block; width: 100%; text-align: left; padding: 6px 8px; background: none; border: none; color: #c9d1d9; cursor: pointer; border-radius: 3px; font-size: 12px; }
+  #session-picker button:hover { background: #21262d; }
+  #session-picker .login-msg { color: #484f58; font-size: 12px; padding: 8px; }
+  #session-picker .login-msg a { color: #58a6ff; }
+  @media (max-width: 768px) { #grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+
+<div id="toolbar">
+  <h1>guppi · multi</h1>
+  <button onclick="addColumn()">＋ Columna</button>
+  <button onclick="addRow()">＋ Fila</button>
+  <span class="badge" id="panel-count">0</span>
+  <span style="flex:1"></span>
+  <button onclick="togglePicker()">📋 Sesiones</button>
+</div>
+
+<div id="grid"></div>
+
+<div id="session-picker">
+  <div class="title">Seleccionar sesión</div>
+  <div id="session-list"><div class="login-msg">Cargando...</div></div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/lib/xterm.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@xterm/addon-fit@0.10.0/lib/addon-fit.min.js"></script>
+<script>
+let panels = [], nextId = 0, activeId = null, sessions = [], connAttempts = {};
+
+// ─── Xterm theme matching guppi dark ───
+const XTERM_THEME = { background:'#0d1117', foreground:'#c9d1d9', cursor:'#c9d1d9',
+  selectionBackground:'#264f78', black:'#484f58', red:'#ff7b72', green:'#3fb950',
+  yellow:'#d29922', blue:'#58a6ff', magenta:'#bc8cff', cyan:'#39c5cf', white:'#c9d1d9' };
+
+async function fetchSessions() {
+  try {
+    const r = await fetch('/api/sessions');
+    if (!r.ok) { if (r.status === 401) return 'AUTH'; return []; }
+    return await r.json();
+  } catch { return []; }
+}
+
+function createPanel(sessionName, col, row) {
+  const id = ++nextId;
+  const grid = document.getElementById('grid');
+
+  const el = document.createElement('div');
+  el.className = 'panel';
+  el.dataset.id = id;
+  el.style.gridColumn = (col + 1);
+  el.style.gridRow = (row + 1);
+
+  el.innerHTML = `<div class="panel-header"><span><span class="name">${sessionName || '—'}</span><span class="status"></span></span><span class="close" onclick="closePanel(${id})">✕</span></div>
+    <div class="panel-body"><div class="panel-terminal"></div><div class="panel-empty" onclick="assignToPanel(${id})">⬤ Click para asignar sesión<div class="key">📋 o pulsa arriba</div></div></div>`;
+
+  el.addEventListener('click', () => setActive(id));
+  grid.appendChild(el);
+
+  const termEl = el.querySelector('.panel-terminal');
+  const term = new Terminal({ cursorBlink:true, cursorStyle:'bar', fontSize:13,
+    fontFamily:"'JetBrains Mono','Fira Code',Menlo,Monaco,monospace", theme:XTERM_THEME,
+    scrollback:5000, allowProposedApi:true });
+  const fit = new FitAddon();
+  term.loadAddon(fit);
+  term.open(termEl);
+
+  requestAnimationFrame(() => { try { fit.fit(); } catch {} });
+  let fi = setInterval(() => { try { fit.fit(); } catch {} }, 200);
+  setTimeout(() => clearInterval(fi), 1000);
+
+  let ws = null;
+  if (sessionName) ws = connect(id, sessionName, term, fit);
+
+  const p = { id, sessionName, term, fit, ws, el, header:el.querySelector('.name'), status:el.querySelector('.status'), empty:el.querySelector('.panel-empty'), termEl };
+  panels.push(p);
+  updateUI();
+  if (!activeId) setActive(id);
+  return p;
+}
+
+function connect(pid, name, term, fit) {
+  const cols = term.cols || 80, rows = term.rows || 24;
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const url = `${proto}//${location.host}/ws/session?name=${encodeURIComponent(name)}&cols=${cols}&rows=${rows}`;
+  const ws = new WebSocket(url);
+  ws.binaryType = 'arraybuffer';
+  connAttempts[pid] = (connAttempts[pid] || 0) + 1;
+
+  ws.onopen = () => {
+    const p = panels.find(x => x.id === pid);
+    if (!p) return;
+    p.header.textContent = name; p.status.textContent = 'conectado'; p.status.style.color = '#3fb950';
+    if (p.empty) p.empty.style.display = 'none';
+    connAttempts[pid] = 0;
+  };
+
+  ws.onmessage = e => {
+    if (e.data instanceof ArrayBuffer) term.write(new Uint8Array(e.data));
+    else term.write(e.data);
+  };
+
+  ws.onclose = () => {
+    const p = panels.find(x => x.id === pid);
+    if (!p) return;
+    if (p.ws !== ws) return; // stale
+    p.status.textContent = 'desconectado'; p.status.style.color = '#f85149';
+    if (connAttempts[pid] < 5)
+      setTimeout(() => { if (p && p.id === pid) p.ws = connect(pid, name, term, fit); }, 2000);
+  };
+
+  term.onData(d => { if (ws.readyState === WebSocket.OPEN) ws.send(new TextEncoder().encode(d)); });
+  term.onResize(({cols,rows}) => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({type:'resize',cols,rows})); });
+  return ws;
+}
+
+function setActive(id) {
+  activeId = id;
+  document.querySelectorAll('.panel').forEach(e => e.classList.remove('active'));
+  const p = panels.find(x => x.id === id);
+  if (p) p.el.classList.add('active');
+}
+
+function closePanel(id) {
+  const i = panels.findIndex(x => x.id === id);
+  if (i === -1) return;
+  const p = panels[i];
+  if (p.ws) { p.ws.onclose = null; p.ws.close(); }
+  p.term.dispose();
+  p.el.remove();
+  panels.splice(i, 1);
+  if (activeId === id) activeId = panels.length ? panels[panels.length-1].id : null;
+  if (activeId) setActive(activeId);
+  updateUI();
+}
+
+function updateUI() {
+  document.getElementById('panel-count').textContent = panels.length + ' paneles';
+}
+
+// ─── Session picker ───
+async function togglePicker() {
+  const pk = document.getElementById('session-picker');
+  if (pk.style.display !== 'none') { pk.style.display = 'none'; return; }
+  await refreshPicker();
+  pk.style.display = 'block';
+}
+
+async function refreshPicker() {
+  const list = document.getElementById('session-list');
+  list.innerHTML = '<div class="login-msg">Cargando...</div>';
+  const data = await fetchSessions();
+  if (data === 'AUTH') {
+    list.innerHTML = '<div class="login-msg">No autenticado. <a href="/" target="_blank">Abre guppi</a> e inicia sesión primero.</div>';
+    return;
+  }
+  sessions = data || [];
+  if (!sessions.length) {
+    list.innerHTML = '<div class="login-msg">No hay sesiones tmux activas.</div>';
+    return;
+  }
+  list.innerHTML = '';
+  for (const s of sessions) {
+    const name = s.host ? `${s.host}/${s.name}` : s.name;
+    const btn = document.createElement('button');
+    btn.textContent = '⬤ ' + name;
+    btn.onclick = () => { assignToPanel(null, name); pk.style.display = 'none'; };
+    list.appendChild(btn);
+  }
+}
+
+function assignToPanel(pid, name) {
+  if (!name) {
+    // Called from panel empty state click — open picker instead
+    togglePicker();
+    return;
+  }
+  let p;
+  if (pid) p = panels.find(x => x.id === pid);
+  if (!p) p = panels.find(x => !x.sessionName); // first empty
+  if (!p) { createPanel(name, 0, 0); return; } // no empty panels — create one
+
+  // Close old WS
+  if (p.ws) { p.ws.onclose = null; p.ws.close(); }
+  p.sessionName = name;
+  p.ws = connect(p.id, name, p.term, p.fit);
+}
+
+// ─── Grid management ───
+function addColumn() {
+  const grid = document.getElementById('grid');
+  const cols = getComputedStyle(grid).gridTemplateColumns.split(' ').length;
+  grid.style.gridTemplateColumns = `repeat(${cols + 1}, 1fr)`;
+}
+
+function addRow() {
+  const grid = document.getElementById('grid');
+  const rows = getComputedStyle(grid).gridTemplateRows.split(' ').length;
+  grid.style.gridTemplateRows = `repeat(${rows + 1}, 1fr)`;
+}
+
+// ─── Init ───
+(async () => {
+  const data = await fetchSessions();
+  sessions = Array.isArray(data) ? data : [];
+  const names = sessions.slice(0, 2).map(s => s.host ? `${s.host}/${s.name}` : s.name);
+  if (names.length >= 2) { createPanel(names[0],0,0); createPanel(names[1],1,0); }
+  else if (names.length === 1) { createPanel(names[0],0,0); createPanel(null,1,0); }
+  else { createPanel(null,0,0); createPanel(null,1,0); }
+
+  // Close picker on outside click
+  document.addEventListener('click', e => {
+    if (!e.target.closest('#session-picker') && !e.target.closest('button[onclick*="togglePicker"]'))
+      document.getElementById('session-picker').style.display = 'none';
+  });
+})();
+</script>
+</body>
+</html>
