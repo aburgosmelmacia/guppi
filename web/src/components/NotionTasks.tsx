@@ -134,8 +134,10 @@ export function NotionTasks() {
       const dates = businessDays(task.planStart, task.planEnd || task.planStart)
       const perDayHours = dates.length > 1 && task.estimatedHours > 0 ? task.estimatedHours / dates.length : task.estimatedHours
       const perDayDiff = dates.length > 1 && task.difficultyVal > 0 ? Math.ceil(task.difficultyVal / dates.length) : task.difficultyVal
+      const taskEnd = task.planEnd || task.planStart
+      const taskIsOverdue = taskEnd < today
       for (const date of dates) {
-        let g=groups.find(x=>x.date===date); if(!g){g={label:dayLabel(date),date,tasks:[]};groups.push(g)}; if(date<today)(g as any)._overdue=true
+        let g=groups.find(x=>x.date===date); if(!g){g={label:dayLabel(date),date,tasks:[]};groups.push(g)}; if(taskIsOverdue)(g as any)._overdue=true
         if(!seen.get(date))seen.set(date,new Set()); if(!seen.get(date)!.has(task.id)){seen.get(date)!.add(task.id); g.tasks.push(dates.length>1?{...task, estimatedHours:perDayHours, difficultyVal:perDayDiff, _originalHours:task.estimatedHours}:task)}
       }
     }
