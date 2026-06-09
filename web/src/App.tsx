@@ -783,6 +783,7 @@ Reglas:
                 initialIndex={maintenanceData.initialIndex}
                 sessions={maintenanceSessions}
                 onExit={() => navigateTo(null)}
+                onEmpty={() => navigateTo(null, 'maintenance')}
                 onKillSession={killSessionEverywhere}
                 onRenameSession={renameSessionEverywhere}
                 onActiveSessionChange={setFocusSessionName}

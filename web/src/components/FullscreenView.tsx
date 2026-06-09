@@ -26,6 +26,7 @@ interface FullscreenViewProps {
   initialIndex: number
   sessions: Session[]
   onExit: () => void
+  onEmpty?: () => void
   onKillSession?: (sessionName: string) => Promise<void>
   onRenameSession?: (oldName: string, newName: string) => Promise<void>
   onActiveSessionChange?: (sessionName: string) => void
@@ -131,7 +132,7 @@ function renderClickableText(text: string) {
 
 // ─── Component ────────────────────────────────────────────
 export function FullscreenView({
-  tabs, initialIndex, sessions, onExit, onKillSession, onRenameSession, onActiveSessionChange,
+  tabs, initialIndex, sessions, onExit, onEmpty, onKillSession, onRenameSession, onActiveSessionChange,
   getSessionEvents, getSessionActivity,
 }: FullscreenViewProps) {
   const { prefs } = usePreferences()
@@ -525,6 +526,7 @@ export function FullscreenView({
     if (!confirm(`¿Matar sesión "${sessionName}"? Desaparecerá de Focus, tabs/splits y la lista de sesiones.`)) return
     setKilling(true)
     try {
+      const wasLastTab = tabs.length <= 1
       await onKillSession(sessionName)
       flushFocusTime(sessionName)
       const { [sessionName]: _removed, ...rest } = focusTimesRef.current
@@ -532,10 +534,12 @@ export function FullscreenView({
       saveFocusTimes(focusTimesRef.current)
       globalSummaryCache.delete(sessionName)
       globalPreloadedSessions.delete(sessionName)
-      setCurrentIdx(i => {
-        if (tabs.length <= 1) return 0
-        return i >= tabs.length - 1 ? 0 : i
-      })
+      if (wasLastTab) {
+        setCurrentIdx(0)
+        onEmpty?.()
+      } else {
+        setCurrentIdx(i => i >= tabs.length - 1 ? 0 : i)
+      }
     } finally {
       setKilling(false)
     }
@@ -614,7 +618,7 @@ export function FullscreenView({
       if ((e.metaKey || e.ctrlKey) && e.key === 'w' && !e.shiftKey) {
         e.preventDefault()
         const newTabs = tabs.filter((_, i) => i !== currentIdx)
-        if (newTabs.length === 0) { onExit(); return }
+        if (newTabs.length === 0) { (onEmpty || onExit)(); return }
         // Remove tab from localStorage
         try {
           const raw = localStorage.getItem('guppi:tabs')
@@ -632,7 +636,7 @@ export function FullscreenView({
     }
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [currentIdx, tabs.length, onExit])
+  }, [currentIdx, tabs.length, onExit, onEmpty])
 
   // ─── Render ───────────────────────────────────────────
   const jumpToSearchItem = (tab: TabInfo | undefined) => {
