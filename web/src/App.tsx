@@ -28,7 +28,9 @@ import { usePreferencesProvider, usePreferences, PreferencesContext } from './ho
 import { useAuth } from './hooks/useAuth'
 import { applyTheme } from './theme'
 
-type View = 'overview' | 'session' | 'settings' | 'setup' | 'split' | 'tasks' | 'triaje' | 'fullscreen'
+type View = 'overview' | 'session' | 'settings' | 'setup' | 'split' | 'tasks' | 'triaje' | 'fullscreen' | 'maintenance'
+
+const MAINTENANCE_SESSION = 'melmacia-dev-mantenimiento'
 
 function getViewFromPath(): { view: View; sessionKey: string | null } {
   if (window.location.pathname === '/settings') {
@@ -45,6 +47,9 @@ function getViewFromPath(): { view: View; sessionKey: string | null } {
   }
   if (window.location.pathname === '/triaje-view') {
     return { view: 'triaje', sessionKey: null }
+  }
+  if (window.location.pathname === '/maintenance') {
+    return { view: 'maintenance', sessionKey: null }
   }
   // /session/<host>/<name> or /session/<name> (backward compat)
   const hostMatch = window.location.pathname.match(/^\/session\/([^/]+)\/(.+)$/)
@@ -84,10 +89,11 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
   const [terminalFullscreen, setTerminalFullscreen] = useState(false)
   const [helpOpen, setHelpOpen] = useState(false)
   const [hermesOpen, setHermesOpen] = useState(false)
-  const [copilotDraft, setCopilotDraft] = useState<{ id: number; text: string } | null>(null)
   const [focusSessionName, setFocusSessionName] = useState('')
   const pendingSessionRef = useRef<string | null>(null)
   const { prefs, updatePrefs } = usePreferences()
+  const visibleSessions = useMemo(() => sessions.filter(s => s.name !== MAINTENANCE_SESSION), [sessions])
+  const visibleToolEvents = useMemo(() => allToolEvents.filter(e => e.session !== MAINTENANCE_SESSION), [allToolEvents])
 
   // Auto-lock: idle detection + optional background accelerator
   const lastActivityRef = useRef<number>(Date.now())
@@ -162,6 +168,8 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
       path = '/tasks'
     } else if (view === 'triaje') {
       path = '/triaje-view'
+    } else if (view === 'maintenance') {
+      path = '/maintenance'
     } else if (sessKey) {
       const { host, name } = parseSessionKey(sessKey)
       if (host) {
@@ -238,7 +246,7 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
       // Jump to next alert: Cmd/Ctrl + J
       if (mod && e.key === 'j' && !e.shiftKey) {
         e.preventDefault()
-        const pending = allToolEvents.filter(ev => ev.status === 'waiting' || ev.status === 'error')
+        const pending = visibleToolEvents.filter(ev => ev.status === 'waiting' || ev.status === 'error')
         if (pending.length === 0) return
         const currentIdx = selectedSession
           ? pending.findIndex(ev => (ev.host ? `${ev.host}/${ev.session}` : ev.session) === selectedSession)
@@ -259,7 +267,7 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [prefs.quick_switcher_shortcut, navigateTo, onLogout, allToolEvents, selectedSession, currentView])
+  }, [prefs.quick_switcher_shortcut, navigateTo, onLogout, visibleToolEvents, selectedSession, currentView])
 
   // Listen for state events via WebSocket
   const onEvent = useCallback((evt: any) => {
@@ -301,7 +309,7 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
   }, [sessions, selectedSession, navigateTo])
 
   const handleSessionSelect = (session: Session) => {
-    const idx = sessions.findIndex(s => sessionKey(s) === sessionKey(session))
+    const idx = visibleSessions.findIndex(s => sessionKey(s) === sessionKey(session))
     setFullscreenTabIdx(Math.max(0, idx))
     navigateTo(null, 'fullscreen')
   }
@@ -425,28 +433,23 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
     navigateTo(null, 'fullscreen')
   }, [navigateTo, refresh, sessions])
 
-  const openImprovementChat = useCallback(async () => {
-    const sessionName = 'melmacia-dev'
+  const openMaintenanceSession = useCallback(async () => {
     try {
-      if (!sessions.some(s => s.name === sessionName)) {
+      if (!sessions.some(s => s.name === MAINTENANCE_SESSION)) {
         const res = await fetch('/api/session/new', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ name: sessionName }),
+          body: JSON.stringify({ name: MAINTENANCE_SESSION }),
         })
         if (!res.ok) throw new Error(await res.text())
         await refresh()
       }
-      navigateTo(sessionName, 'session')
-      setCopilotDraft({
-        id: Date.now(),
-        text: 'Quiero trabajar en una mejora de melmacia-dev. Actúa como Copilot orquestador: primero ayúdame a concretar el objetivo, luego propón un plan breve, y cualquier acción real debe ejecutarse únicamente en esta sesión visible mediante GUPPI_INJECT_BEGIN/GUPPI_INJECT_END. Si es una mejora web/UI, exige validación visual real además de build/tests.',
-      })
-      setHermesOpen(true)
+      navigateTo(null, 'maintenance')
+      setTimeout(() => refocusTerminal(), 250)
     } catch (e: any) {
-      alert(e.message || 'No se pudo abrir el chat de mejora')
+      alert(e.message || 'No se pudo abrir mantenimiento')
     }
-  }, [navigateTo, refresh, sessions])
+  }, [navigateTo, refresh, sessions, refocusTerminal])
 
   const handleCreateSession = useCallback(async (name: string, hostId?: string) => {
     setNewSessionModalOpen(false)
@@ -477,7 +480,7 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
   // Dynamic document title
   useEffect(() => {
     if (currentView === 'session' && selectedSession) {
-      const session = sessions.find(s => sessionKey(s) === selectedSession)
+      const session = visibleSessions.find(s => sessionKey(s) === selectedSession)
       const displayName = session ? session.name : parseSessionKey(selectedSession).name
       const activeWindow = session?.windows?.find(w => w.active)
       if (activeWindow) {
@@ -490,7 +493,7 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
     } else {
       document.title = 'Melmacia Development'
     }
-  }, [currentView, selectedSession, sessions])
+  }, [currentView, selectedSession, visibleSessions])
 
   // Exit fullscreen when navigating away from terminal
   useEffect(() => {
@@ -505,7 +508,7 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
     : selectedSession ? parseSessionKey(selectedSession).name : ''
 
   const fullscreenData = useMemo((): { tabs: TabInfo[]; initialIndex: number } => {
-    const items: TabInfo[] = sessions.map((s, idx) => {
+    const items: TabInfo[] = visibleSessions.map((s, idx) => {
       const sn = s.name
       let taskTitle = ''
       try { taskTitle = localStorage.getItem('guppi:notion-title:' + sn) || '' } catch {}
@@ -524,7 +527,7 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
       }
     })
     return { tabs: items, initialIndex: Math.max(0, Math.min(fullscreenTabIdx, Math.max(0, items.length - 1))) }
-  }, [sessions, fullscreenTabIdx, getSessionEvents])
+  }, [visibleSessions, fullscreenTabIdx, getSessionEvents])
 
   const renameSessionEverywhere = useCallback(async (oldName: string, newName: string) => {
     const res = await fetch('/api/session/rename', {
@@ -623,8 +626,8 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
       {helpOpen && <HelpModal onClose={() => setHelpOpen(false)} />}
       {quickSwitcherOpen && (
         <QuickSwitcher
-          sessions={sessions}
-          waitingEvents={allToolEvents.filter(e => e.status === 'waiting')}
+          sessions={visibleSessions}
+          waitingEvents={visibleToolEvents.filter(e => e.status === 'waiting')}
           onSelect={handleQuickSwitch}
           onOverview={() => { closeQuickSwitcher(); navigateTo(null) }}
           onCreateSession={openNewSessionModal}
@@ -661,13 +664,13 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
           onFocus={() => { setFullscreenTabIdx(0); navigateTo(null, 'fullscreen') }}
           onTasks={() => navigateTo(null, 'tasks')}
           onTriaje={() => navigateTo(null, 'triaje')}
-          onImprovementChat={openImprovementChat}
+          onMaintenance={openMaintenanceSession}
           onThemeToggle={() => {
             const next = prefs.theme === 'light' ? 'dark' : 'light'
             applyTheme(next, prefs.custom_theme)
             updatePrefs({ theme: next })
           }}
-          events={allToolEvents}
+          events={visibleToolEvents}
           connected={connected}
           onJumpToSession={jumpToSession}
           onDismiss={dismissEvent}
@@ -678,7 +681,7 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
       <div className="flex-1 flex overflow-hidden">
         {false && !terminalFullscreen && (
           <Sidebar
-            sessions={sessions}
+            sessions={visibleSessions}
             selectedSession={selectedSession}
             collapsed={sidebarCollapsed}
             collapseMode={(prefs.sidebar.collapse_mode || 'small') as 'small' | 'hidden'}
@@ -710,7 +713,7 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
             </div>
           ) : currentView === 'split' ? (
             <TabbedView
-              sessions={sessions}
+              sessions={visibleSessions}
               onNavigateSplit={() => navigateTo(null)}
               onFullscreen={(idx: number) => { setFullscreenTabIdx(idx); navigateTo(null, 'fullscreen') }}
               getSessionEvents={getSessionEvents}
@@ -721,7 +724,7 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
             <FullscreenView
               tabs={fullscreenData.tabs}
               initialIndex={fullscreenData.initialIndex}
-              sessions={sessions}
+              sessions={visibleSessions}
               onExit={() => navigateTo(null)}
               onKillSession={killSessionEverywhere}
               onRenameSession={renameSessionEverywhere}
@@ -729,6 +732,10 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
               getSessionEvents={getSessionEvents}
               getSessionActivity={getSessionActivity}
             />
+          ) : currentView === 'maintenance' ? (
+            <div ref={terminalContainerRef} className="flex-1 flex flex-col overflow-hidden">
+              <Terminal sessionName={MAINTENANCE_SESSION} fullscreen={terminalFullscreen} onToggleFullscreen={toggleFullscreen} />
+            </div>
           ) : currentView === 'setup' ? (
             <Setup onComplete={() => navigateTo(null)} />
           ) : currentView === 'settings' ? (
@@ -744,12 +751,12 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
             </div>
           ) : (
             <Overview
-              sessions={sessions}
+              sessions={visibleSessions}
               hosts={hosts}
               onSessionSelect={handleSessionSelect}
               getSessionEvents={getSessionEvents}
               getSessionActivity={getSessionActivity}
-              pendingAlerts={allToolEvents.filter(e => e.status === 'waiting' || e.status === 'error')}
+              pendingAlerts={visibleToolEvents.filter(e => e.status === 'waiting' || e.status === 'error')}
               onJumpToSession={jumpToSession}
               onDismissAlert={dismissEvent}
             />
@@ -758,22 +765,21 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
         <HermesCopilotPanel
           open={hermesOpen}
           currentSessionName={hermesSessionName}
-          sessions={sessions}
+          sessions={visibleSessions}
           onClose={() => setHermesOpen(false)}
-          draft={copilotDraft}
         />
       </div>
       {/* StatusBar - full width */}
       <StatusBar
-        sessionCount={sessions.length}
+        sessionCount={visibleSessions.length}
         connected={connected}
-        activeSession={selectedSession ? sessions.find(s => sessionKey(s) === selectedSession) ?? null : null}
-        waitingCount={allToolEvents.filter(e => e.status === 'waiting').length}
+        activeSession={selectedSession ? visibleSessions.find(s => sessionKey(s) === selectedSession) ?? null : null}
+        waitingCount={visibleToolEvents.filter(e => e.status === 'waiting').length}
         pushState={pushState}
         version={serverVersion}
         updateAvailable={updateAvailable}
         hosts={hosts}
-        agentCount={allToolEvents.filter(e => e.auto_detected || e.status === 'waiting' || e.status === 'error').length}
+        agentCount={visibleToolEvents.filter(e => e.auto_detected || e.status === 'waiting' || e.status === 'error').length}
         onHelp={() => setHelpOpen(true)}
       />
     </div>

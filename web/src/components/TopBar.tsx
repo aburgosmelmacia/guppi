@@ -18,7 +18,7 @@ interface TopBarProps {
   onFocus?: () => void
   onTasks?: () => void
   onTriaje?: () => void
-  onImprovementChat?: () => void
+  onMaintenance?: () => void
   onThemeToggle?: () => void
   events: ToolEvent[]
   connected: boolean | null
@@ -46,7 +46,7 @@ export function TopBar({
   onFocus,
   onTasks,
   onTriaje,
-  onImprovementChat,
+  onMaintenance,
   onThemeToggle,
   events,
   connected,
@@ -207,17 +207,22 @@ export function TopBar({
               <span className="hidden sm:inline text-xs">Triaje</span>
             </button>
           )}
-          {onImprovementChat && (
+          {onMaintenance && (
             <button
-              onClick={() => onImprovementChat()}
-              title="Chat rápido para mejorar melmacia-dev"
-              className="p-1.5 rounded transition-colors flex items-center gap-1 hover:bg-accent text-foreground"
+              onClick={() => onMaintenance()}
+              title="Mantenimiento de melmacia-dev"
+              className={cn(
+                'p-1.5 rounded transition-colors flex items-center gap-1',
+                currentView === 'maintenance'
+                  ? 'bg-accent text-primary'
+                  : 'hover:bg-accent text-foreground',
+              )}
             >
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3z" />
-                <path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15z" />
+                <path d="M12 20h9" />
+                <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
               </svg>
-              <span className="hidden sm:inline text-xs">Mejora</span>
+              <span className="hidden sm:inline text-xs">Mantenimiento</span>
             </button>
           )}
           <button
