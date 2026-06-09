@@ -49,6 +49,7 @@ function monthLabel(dateStr: string): string { return new Intl.DateTimeFormat('e
 function weekStart(dateStr: string): string { const d=fromStr(dateStr); const day=d.getDay()||7; d.setDate(d.getDate()-day+1); return dateOnly(d) }
 function rangeLabel(t: EnrichedTask): string { return t.planStart && t.planEnd && t.planEnd!==t.planStart ? `${dayLabel(t.planStart)} → ${dayLabel(t.planEnd)}` : '' }
 function taskBusinessSpan(t: EnrichedTask): number { return Math.max(1, businessDays(t.planStart, t.planEnd || t.planStart).length) }
+function isTaskOverdue(t: EnrichedTask): boolean { return !!t.planStart && (t.planEnd || t.planStart) < todayStr() }
 
 export function NotionTasks({ onOpenTaskSession }: { onOpenTaskSession?: (task: { task_id: string; title: string }) => Promise<void> | void }) {
   const [loading, setLoading] = useState(true)
@@ -174,7 +175,8 @@ export function NotionTasks({ onOpenTaskSession }: { onOpenTaskSession?: (task: 
 
   const TaskCard = ({ task, compact=false }: { task: EnrichedTask; compact?: boolean }) => {
     const ug = URGENCY[task.urgency]
-    return <div draggable onDragStart={e=>dragTask(e, task)} style={cardStyle} title={`${task.task_id} — ${task.title}`}>
+    const overdue = isTaskOverdue(task)
+    return <div draggable onDragStart={e=>dragTask(e, task)} style={{ ...cardStyle, ...(overdue ? overdueCardStyle : {}) }} title={`${task.task_id} — ${task.title}`}>
       {ug && <div style={{ width:3, borderRadius:'2px 0 0 2px', flexShrink:0, background:ug.color, margin:'-10px 0 -10px -14px' }} />}
       <div style={{ flex:1, minWidth:0 }}>
         <div style={{ display:'flex', alignItems:'center', gap:6 }}>
@@ -196,7 +198,7 @@ export function NotionTasks({ onOpenTaskSession }: { onOpenTaskSession?: (task: 
 
   const renderList = () => <div style={{ display:'flex', flexDirection:'column', gap:16 }}>{dayGroups.map(group => { const hours=group.tasks.reduce((s,t)=>s+t.estimatedHours,0); return <div key={group.date||group.label} onDragOver={e=>e.preventDefault()} onDrop={e=>{const t=droppedTask(e); if(t&&group.date)moveTaskToDate(t, group.date).catch(err=>alert(err.message))}}>
     <div style={{ ...dayHeaderStyle, color:(group as any)._overdue?'var(--destructive)':'var(--muted-foreground)', background: hours>CAPACITY_HOURS ? 'color-mix(in oklch, var(--destructive) 7%, transparent)' : (group as any)._overdue ? 'color-mix(in oklch, var(--destructive) 4%, transparent)' : 'transparent' }}>
-      {group.label}{(group as any)._overdue && <span style={{marginLeft:6,color:'var(--destructive)'}}>⚠ vencido</span>}
+      {group.label}{(group as any)._overdue && <span style={{marginLeft:6,color:'var(--destructive)'}}>vencido</span>}
       <span style={{ marginLeft:8, fontWeight:400, fontSize:11, color: hours>CAPACITY_HOURS?'var(--destructive)':'var(--muted-foreground)' }}>{group.tasks.length} tareas · {formatHours(hours)}h est.{hours>CAPACITY_HOURS?' · supera 5h':''}</span>
     </div>
     <div style={{ display:'flex', flexDirection:'column', gap:3 }}>{group.tasks.map(t=><TaskCard key={`${t.id}-${group.date}`} task={t}/>)}</div>
@@ -262,6 +264,11 @@ function EditModal({ task, setTask, onSave, saving, responsibles }: { task: Enri
 
 const dayHeaderStyle: CSSProperties = { fontSize:13, fontWeight:700, padding:'4px 6px', marginBottom:6, borderBottom:'1px solid var(--border)', borderRadius:4 }
 const cardStyle: CSSProperties = { display:'flex', alignItems:'center', gap:10, padding:'8px 12px', background:'var(--card)', border:'1px solid var(--border)', borderRadius:6, overflow:'hidden' }
+const overdueCardStyle: CSSProperties = {
+  background:'color-mix(in oklch, var(--destructive) 14%, var(--card))',
+  borderColor:'color-mix(in oklch, var(--destructive) 35%, var(--border))',
+  boxShadow:'0 8px 24px color-mix(in oklch, var(--destructive) 18%, transparent), inset 3px 0 0 color-mix(in oklch, var(--destructive) 72%, transparent)',
+}
 const badgeStyle: CSSProperties = { fontSize:10, fontWeight:600, padding:'1px 6px', borderRadius:3, whiteSpace:'nowrap', background:'var(--secondary)', color:'var(--muted-foreground)' }
 const btnStyle: CSSProperties = { padding:'6px 12px', borderRadius:4, cursor:'pointer', fontSize:12, border:'1px solid var(--border)', background:'var(--secondary)', color:'var(--foreground)' }
 const labelStyle: CSSProperties = { display:'flex', flexDirection:'column', gap:4, fontSize:11, color:'var(--muted-foreground)', fontWeight:600 }
