@@ -442,25 +442,30 @@ function AppInner({ onLogout }: { onLogout?: () => void }) {
   }, [navigateTo])
 
   const createMaintenanceSession = useCallback(async () => {
-    const objective = window.prompt('¿Qué trabajo de mantenimiento quieres abrir en Pi?')?.trim()
+    const objective = window.prompt('¿Qué ocurre o qué quieres revisar en mantenimiento? Da toda la información posible; Pi empezará preguntando antes de actuar.')?.trim()
     if (!objective) return
     const suffix = new Date().toISOString().replace(/[-:.TZ]/g, '').slice(0, 14)
     const sessionName = `${MAINTENANCE_PREFIX}-${suffix}`
-    const prompt = `Estamos trabajando en mantenimiento de melmacia-dev.
+    const prompt = `Estás en una sesión de mantenimiento de melmacia-dev.
 
-Objetivo concreto:
+La persona usuaria ha abierto esta sesión porque ocurre o quiere revisar esto:
 ${objective}
 
-Reglas:
-- Trabaja en /home/alberto/repos/guppi salvo que el objetivo indique otra cosa.
-- Si afecta a Triaje, recuerda que Triaje es una sección interna de melmacia-dev.
-- Mantén melmacia-dev solo accesible vía Tailscale.
-- Para cambios web/UI, valida visualmente además de ejecutar build/tests cuando aplique.
-- Sé conciso, confirma el plan y ejecuta los cambios en esta sesión Pi.`
-    const res = await fetch('/api/session/start', {
+Comportamiento obligatorio:
+- NO ejecutes cambios ni comandos de modificación de entrada.
+- NO empieces a implementar nada todavía.
+- Primero responde en modo conversación: resume lo que entiendes, pregunta qué falta y pide el contexto necesario.
+- Si necesitas inspeccionar, propón exactamente qué mirarías y espera confirmación antes de actuar.
+- Cuando el usuario autorice actuar, trabaja en /home/alberto/repos/guppi salvo que indique otra ruta.
+- Recuerda que Triaje es una sección interna de melmacia-dev.
+- Mantén siempre el criterio de acceso: melmacia-dev solo vía Tailscale; Triaje y DB locales.
+- Para cambios web/UI, más adelante exige validación visual real además de build/tests cuando aplique.
+
+Empieza preguntando qué detalles adicionales necesitas para diagnosticar bien, sin hacer nada todavía.`
+    const res = await fetch('/api/session/start-pi', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ task_id: sessionName, workspace: sessionName, title: `Mantenimiento melmacia-dev: ${objective.slice(0, 80)}`, body: prompt }),
+      body: JSON.stringify({ name: sessionName, prompt, cwd: '/home/alberto/repos/guppi' }),
     })
     if (!res.ok) throw new Error(await res.text())
     await refresh()

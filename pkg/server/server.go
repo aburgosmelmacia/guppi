@@ -776,6 +776,33 @@ Responde en español. Sigue las instrucciones de tu SOUL.md sobre gestión multi
 				w.WriteHeader(http.StatusNoContent)
 			})
 
+			r.Post("/session/start-pi", func(w http.ResponseWriter, r *http.Request) {
+				var req struct {
+					Name   string `json:"name"`
+					Prompt string `json:"prompt"`
+					Cwd    string `json:"cwd,omitempty"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Name) == "" || strings.TrimSpace(req.Prompt) == "" {
+					http.Error(w, "name and prompt are required", http.StatusBadRequest)
+					return
+				}
+				cwd := strings.TrimSpace(req.Cwd)
+				if cwd == "" {
+					cwd = "/home/alberto/repos/guppi"
+				}
+				shellCommand := fmt.Sprintf("cd %s && exec pi %s", strconv.Quote(cwd), strconv.Quote(strings.TrimSpace(req.Prompt)))
+				cmd := exec.Command("tmux", "new-session", "-d", "-s", strings.TrimSpace(req.Name), shellCommand)
+				if err := cmd.Run(); err != nil {
+					http.Error(w, "failed to create pi session: "+err.Error(), http.StatusInternalServerError)
+					return
+				}
+				if fresh, err := opts.Client.ListSessions(); err == nil {
+					opts.StateMgr.UpdateSessions(fresh)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				json.NewEncoder(w).Encode(map[string]string{"session": strings.TrimSpace(req.Name), "status": "created"})
+			})
+
 			r.Post("/session/start", func(w http.ResponseWriter, r *http.Request) {
 				var req struct {
 					TaskID      string `json:"task_id"`
