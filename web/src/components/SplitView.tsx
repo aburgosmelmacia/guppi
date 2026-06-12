@@ -6,6 +6,7 @@ import { WebLinksAddon } from '@xterm/addon-web-links'
 import { type Session } from '../hooks/useSessions'
 import { usePreferences } from '../hooks/usePreferences'
 import { getXtermTheme } from '../theme'
+import { createInitialTerminalReplayWriter } from '../utils/terminalReplay'
 import '@xterm/xterm/css/xterm.css'
 
 interface PanelLayout {
@@ -89,6 +90,7 @@ export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitV
       console.log('[split] closing existing WS for panel', panel.id)
       panel.ws.onclose = null; panel.ws.close()
     }
+    ;(panel.term as any).__replayWriter?.dispose()
     panel.sessionName = name
     panel.windowIdx = windowIdx ?? null
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
@@ -102,9 +104,10 @@ export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitV
       if (h) h.textContent = name + (windowIdx != null ? ':' + windowIdx : '')
       if (panel.emptyEl) panel.emptyEl.style.display = 'none'
     }
+    const replayWriter = createInitialTerminalReplayWriter(panel.term, panel.term.element ?? panel.element)
+    ;(panel.term as any).__replayWriter = replayWriter
     ws.onmessage = e => {
-      if (e.data instanceof ArrayBuffer) panel.term.write(new Uint8Array(e.data))
-      else panel.term.write(e.data)
+      replayWriter.write(e.data)
     }
     ws.onclose = () => {
       setTimeout(() => { if (panel.ws === ws) connectSession(panel, name) }, 2000)
@@ -155,6 +158,7 @@ export function SplitView({ sessions, onSessionSelect, onNavigateSplit }: SplitV
     if (idx === -1) return
     const p = panelsRef.current[idx]
     if (p.ws) { p.ws.onclose = null; p.ws.close() }
+    ;(p.term as any).__replayWriter?.dispose()
     // Cleanup resize observer
     const ro = (p.term as any).__resizeObserver
     if (ro) ro.disconnect()

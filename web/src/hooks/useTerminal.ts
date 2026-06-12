@@ -4,6 +4,7 @@ import { FitAddon } from '@xterm/addon-fit'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { usePreferences } from './usePreferences'
 import { getXtermTheme } from '../theme'
+import { createInitialTerminalReplayWriter } from '../utils/terminalReplay'
 import '@xterm/xterm/css/xterm.css'
 
 // Monotonically increasing ID to track which connection is "current"
@@ -131,6 +132,7 @@ export function useTerminal(sessionName: string, hostId?: string) {
     }
     cleanupWs()
     if (termRef.current) {
+      ;(termRef.current as any).__replayWriter?.dispose()
       termRef.current.dispose()
     }
 
@@ -346,18 +348,10 @@ export function useTerminal(sessionName: string, hostId?: string) {
       setTermConnected(true)
     }
 
-    // After the initial history dump settles, scroll to bottom.
-    // This prevents the long "scroll from old to new" animation.
-    let initialScrollDone = false
-    const scrollToBottom = () => { if (!initialScrollDone) { initialScrollDone = true; term.scrollToBottom() } }
-    const scrollTimer = setTimeout(scrollToBottom, 500)
+    const replayWriter = createInitialTerminalReplayWriter(term, container)
+    ;(term as any).__replayWriter = replayWriter
     ws.onmessage = (evt) => {
-      if (evt.data instanceof ArrayBuffer) {
-        term.write(new Uint8Array(evt.data))
-      } else {
-        term.write(evt.data)
-      }
-      if (!initialScrollDone) { clearTimeout(scrollTimer); setTimeout(scrollToBottom, 200) }
+      replayWriter.write(evt.data)
     }
 
     ws.onclose = () => {
@@ -449,6 +443,7 @@ export function useTerminal(sessionName: string, hostId?: string) {
       // Cleanup shift+enter handler
       const seH = (termRef.current as any).__shiftEnterHandler
       if (seH) containerRef.current?.removeEventListener('keydown', seH, true)
+      ;(termRef.current as any).__replayWriter?.dispose()
       termRef.current.dispose()
       termRef.current = null
     }

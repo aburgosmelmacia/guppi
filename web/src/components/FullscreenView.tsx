@@ -7,6 +7,7 @@ import { type ToolEvent } from '../hooks/useToolEvents'
 import { type ActivitySnapshot } from '../hooks/useActivity'
 import { usePreferences } from '../hooks/usePreferences'
 import { getXtermTheme } from '../theme'
+import { createInitialTerminalReplayWriter } from '../utils/terminalReplay'
 import { uploadFile } from '../hooks/useTerminal'
 import '@xterm/xterm/css/xterm.css'
 
@@ -348,7 +349,10 @@ export function FullscreenView({
 
     // Cleanup old
     if (wsRef.current) { wsRef.current.onclose = null; wsRef.current.close() }
-    if (termRef.current) termRef.current.dispose()
+    if (termRef.current) {
+      ;(termRef.current as any).__replayWriter?.dispose()
+      termRef.current.dispose()
+    }
 
     const container = containerRef.current
     const xtermTheme = getXtermTheme(prefs.theme)
@@ -392,15 +396,11 @@ export function FullscreenView({
     ws.binaryType = 'arraybuffer'
     wsRef.current = ws
 
-    // After the initial history dump settles, scroll to bottom.
-    let initialScrollDone = false
-    const scrollToBottom = () => { if (!initialScrollDone) { initialScrollDone = true; term.scrollToBottom() } }
-    const scrollTimer = setTimeout(scrollToBottom, 500)
+    const replayWriter = createInitialTerminalReplayWriter(term, container)
+    ;(term as any).__replayWriter = replayWriter
 
     ws.onmessage = e => {
-      if (e.data instanceof ArrayBuffer) term.write(new Uint8Array(e.data))
-      else term.write(e.data as string)
-      if (!initialScrollDone) { clearTimeout(scrollTimer); setTimeout(scrollToBottom, 200) }
+      replayWriter.write(e.data)
     }
 
     // Shift+Enter must behave like the other terminal views: send CSI-u Shift+Enter
@@ -501,7 +501,7 @@ export function FullscreenView({
     })
 
     return () => {
-      clearTimeout(scrollTimer)
+      replayWriter.dispose()
       resizeObserver.disconnect()
       container.removeEventListener('keydown', onShiftEnter, true)
       document.removeEventListener('paste', onPaste, true)

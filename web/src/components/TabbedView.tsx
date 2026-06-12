@@ -8,6 +8,7 @@ import { type ActivitySnapshot } from '../hooks/useActivity'
 import { usePreferences } from '../hooks/usePreferences'
 import { uploadFile } from '../hooks/useTerminal'
 import { getXtermTheme } from '../theme'
+import { createInitialTerminalReplayWriter } from '../utils/terminalReplay'
 import '@xterm/xterm/css/xterm.css'
 
 // ─── Types ────────────────────────────────────────────────
@@ -195,6 +196,7 @@ export function TabbedView({ sessions, onNavigateSplit, onFullscreen, getSession
     const existing = livePanesRef.current.get(paneId)
     if (existing) {
       if (existing.ws) { existing.ws.onclose = null; existing.ws.close() }
+      ;(existing.term as any).__replayWriter?.dispose()
       // Clean up old paste/key handlers from previous connection
       const oldPaste = (existing.term as any).__onPaste
       if (oldPaste) document.removeEventListener('paste', oldPaste, true)
@@ -209,16 +211,12 @@ export function TabbedView({ sessions, onNavigateSplit, onFullscreen, getSession
     const ws = new WebSocket(url)
     ws.binaryType = 'arraybuffer'
 
-    // Scroll to bottom after initial history dump settles (same approach as useTerminal)
-    let initialScrollDone = false
-    const scrollToBottom = () => { if (!initialScrollDone) { initialScrollDone = true; term.scrollToBottom() } }
-    const scrollTimer = setTimeout(scrollToBottom, 500)
+    const replayWriter = createInitialTerminalReplayWriter(term, termEl)
+    ;(term as any).__replayWriter = replayWriter
 
     ws.onopen = () => {}
     ws.onmessage = e => {
-      if (e.data instanceof ArrayBuffer) term.write(new Uint8Array(e.data))
-      else term.write(e.data)
-      if (!initialScrollDone) { clearTimeout(scrollTimer); setTimeout(scrollToBottom, 200) }
+      replayWriter.write(e.data)
     }
     ws.onclose = () => {
       setTimeout(() => {
@@ -352,6 +350,7 @@ export function TabbedView({ sessions, onNavigateSplit, onFullscreen, getSession
           if (onPaste) document.removeEventListener('paste', onPaste, true)
           const onShiftEnter = (lp.term as any).__onShiftEnter
           if (onShiftEnter) lp.termEl.removeEventListener('keydown', onShiftEnter, true)
+          ;(lp.term as any).__replayWriter?.dispose()
           lp.term.dispose()
           livePanesRef.current.delete(pane.id)
         }
@@ -403,6 +402,7 @@ export function TabbedView({ sessions, onNavigateSplit, onFullscreen, getSession
       if (lp.ws) { lp.ws.onclose = null; lp.ws.close() }
       const onPaste = (lp.term as any).__onPaste
       if (onPaste) document.removeEventListener('paste', onPaste, true)
+      ;(lp.term as any).__replayWriter?.dispose()
       lp.term.dispose()
       livePanesRef.current.delete(paneId)
     }
